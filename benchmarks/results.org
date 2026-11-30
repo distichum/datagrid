@@ -1,0 +1,329 @@
+#+title: datagrid benchmark results
+
+Times are best of 3 runs, in ms, from =emacs -Q --batch= with byte-compiled
+code and the default =gc-cons-threshold=. Function code below omits
+docstrings.
+
+Machine: Intel Core Ultra 5 235U, 14 threads, Linux 6.18 (WSL2),
+Emacs 30.2.
+
+* 2026-11-27 Full suite, 10,000 rows x 20 columns
+
+Package at f9e7d4b, benchmarks at 3aaffce. The CSV import cases were
+skipped because csv-mode and pcsv are not installed.
+
+| Tier | Case                              |  Best ms |  Mean ms |
+|------+-----------------------------------+----------+----------|
+| T1   | calc wrapper: vmean of score      |  1953.81 |  2381.57 |
+| T1   | calc wrapper: vmedian of score    |  1932.70 |  2256.12 |
+| T1   | reduce-vec: + of score, no Calc   |     0.40 |     0.41 |
+| T1   | report-ratio: score               | 15561.18 | 16700.73 |
+| T1   | report-ordinal: rating, decoded   |  4465.40 |  4528.28 |
+| T1   | report-all-lom                    | 26111.23 | 26265.67 |
+| T1   | summarize :by group, Calc vmean   |   159.27 |   162.15 |
+| T1   | summarize :by group, +            |     3.99 |     4.20 |
+| T1   | safe-transpose: rows to columns   |     6.66 |     7.76 |
+| T1   | from-rows: import row lists       |     8.49 |    10.19 |
+| T1   | to-org-table                      |    35.68 |    37.88 |
+| T1   | to-org-table :digits 2            |    44.63 |    45.38 |
+| T1   | to-org-table :footer              |    78.39 |    80.47 |
+| T1   | insert-csv into a buffer          |   152.94 |   156.32 |
+| T2   | distinct: group                   |     2.20 |     2.24 |
+| T2   | distinct: all columns             |    13.77 |    15.04 |
+| T2   | sort: one key, strings            |    11.68 |    14.07 |
+| T2   | sort: one key, floats             |    10.19 |    10.70 |
+| T2   | sort: one key, floats, :lessp <   |     8.68 |     8.95 |
+| T2   | sort: three keys                  |    30.36 |    31.03 |
+| T2   | count: group                      |     0.60 |     1.05 |
+| T2   | pull every column, natural order  |     0.01 |     0.01 |
+| T2   | pull every column, after sort     |     8.88 |     9.68 |
+| T2   | get-elt by index, every row       |     1.88 |     3.19 |
+| T2   | get-elt by heading, every row     |    29.10 |    38.46 |
+| T2   | mutate: new column                |     0.59 |     0.61 |
+| T2   | mutate: new column, after sort    |    11.00 |    14.45 |
+| T2   | mutate: replace column            |     0.55 |     0.59 |
+| T2   | filter: one column                |     0.89 |     0.94 |
+| T2   | filter: two columns               |     1.00 |     1.02 |
+| T2   | create-mask + filter-by-mask      |     0.88 |     0.94 |
+| T2   | column-coerce: two columns        |     0.49 |     0.51 |
+| T2   | column-decode: rating             |     0.78 |     1.16 |
+| T3   | remove-row: every 10th row        |    19.30 |    20.14 |
+| T3   | add-row: one row                  |     0.21 |     0.22 |
+| T3   | left-join on group, 2 columns     |     1.79 |     1.95 |
+| T3   | left-join on id, 2 columns        |     2.51 |     2.78 |
+| T3   | inner-join on id, 2 columns       |    12.72 |    13.14 |
+| T3   | full-join on id, extra keys       |     6.46 |     6.91 |
+| T3   | anti-join on id                   |     1.70 |     1.77 |
+| T3   | rows-patch on id: note            |     1.42 |     1.47 |
+| T3   | summarize :by bucket, +           |    10.57 |    10.93 |
+| T3   | summarize-across by group         |     4.80 |     5.38 |
+| T3   | group-by: group                   |    12.76 |    17.88 |
+| T3   | group-modify by group, first row  |     3.64 |     3.87 |
+| T3   | group-modify by bucket, first row |    25.83 |    26.04 |
+| T3   | pivot-wider: bucket x metric      |     5.19 |     5.26 |
+| T3   | pivot-longer: score, count        |     5.76 |     6.54 |
+| T3   | bind-rows: grid with itself       |     4.27 |     4.34 |
+| T3   | coalesce: note, alt               |     4.22 |     4.41 |
+
+* 2026-11-27 datagrid-calc-function-wrapper variants
+
+Package at f9e7d4b. Each variant was loaded over the package, and
+results match the original on all tests.
+
+| Case                            | 1k orig | 1k V1 | 1k V2 | 10k orig | 10k V1 | 10k V2 |
+|---------------------------------+---------+-------+-------+----------+--------+--------|
+| calc wrapper: vmean of score    |   30.87 |  4.15 |  3.98 |  2228.74 |  36.96 |  38.24 |
+| calc wrapper: vmedian of score  |   39.73 |  5.58 |  5.69 |  2409.80 |  60.25 |  60.67 |
+| calc wrapper: vmean of count    |   16.24 |  0.70 |  0.19 |   900.18 |   5.93 |   1.26 |
+| reduce-vec: + of score, no Calc |    0.12 |  0.06 |  0.06 |     0.36 |   0.36 |   0.36 |
+| report-ratio: score             |  301.13 | 51.43 | 51.04 | 16871.16 | 464.47 | 462.43 |
+| report-ordinal: rating, decoded |   80.75 |  5.26 |  2.51 |  4236.16 |  67.06 |  22.41 |
+| report-all-lom                  |  514.94 | 72.84 | 65.23 | 25063.72 | 670.21 | 604.49 |
+| summarize :by group, Calc vmean |   12.30 |  5.23 |  4.75 |   154.19 |  41.34 |  42.58 |
+
+** Original
+#+begin_src emacs-lisp
+(defun datagrid--calc-literal (x)
+  (pcase x
+    ((pred integerp) (number-to-string x))
+    ((and (pred floatp) (guard (< (abs x) 1.0e+INF)))
+     (number-to-string x))
+    (`(float ,mant ,exp) (format "%de%d" mant exp))
+    (`(frac ,num ,den) (format "%d:%d" num den))
+    (_ (error "Not a finite number for Calc: %S" x))))
+(defun datagrid-calc-function-wrapper (func-abbrev lst)
+  (require 'calc)
+  (let ((result (calc-eval (list (concat func-abbrev "($)")
+                                 'calc-internal-prec calc-internal-prec
+                                 'calc-display-working-message nil)
+                           nil
+                           (concat "["
+                                   (mapconcat #'datagrid--calc-literal lst ", ")
+                                   "]"))))
+    (cond ((consp result)
+           (error "Calc error in %s: %s" func-abbrev (cadr result)))
+          ((string-match-p "\\`-?[0-9]+\\.?[0-9]*\\(?:e-?[0-9]+\\)?\\'"
+                           result)
+           (string-to-number result)))))
+#+end_src
+
+** V1, object argument
+#+begin_src emacs-lisp
+(defun datagrid--calc-vector (lst)
+  (cons 'vec (cl-loop for x in lst
+                      collect (math-read-number
+                               (datagrid--calc-literal x)))))
+(defun datagrid-calc-function-wrapper (func-abbrev lst)
+  (require 'calc)
+  (let ((result (calc-eval (list (concat func-abbrev "($)")
+                                 'calc-internal-prec calc-internal-prec
+                                 'calc-display-working-message nil)
+                           nil
+                           (datagrid--calc-vector lst))))
+    (cond ((consp result)
+           (error "Calc error in %s: %s" func-abbrev (cadr result)))
+          ((string-match-p "\\`-?[0-9]+\\.?[0-9]*\\(?:e-?[0-9]+\\)?\\'"
+                           result)
+           (string-to-number result)))))
+#+end_src
+
+** V2, formula object (benchmarks/datagrid-calc-proposed.el)
+#+begin_src emacs-lisp
+(defun datagrid--calc-number (x)
+  (pcase x
+    ((pred integerp) x)
+    ((and (pred floatp) (guard (< (abs x) 1.0e+INF)))
+     (math-read-number (number-to-string x)))
+    ((or `(float ,(pred integerp) ,(pred integerp))
+         `(frac ,(pred integerp) ,(pred integerp)))
+     x)
+    (_ (error "Not a finite number for Calc: %S" x))))
+(defun datagrid-calc-function-wrapper (func-abbrev lst)
+  (let* ((vec (cons 'vec (cl-loop for x in lst
+                                  collect (datagrid--calc-number x))))
+         (formula (list (intern (concat "calcFunc-" func-abbrev)) vec))
+         (result (calc-eval (list formula
+                                  'calc-internal-prec calc-internal-prec
+                                  'calc-display-working-message nil))))
+    (cond ((consp result)
+           (error "Calc error in %s: %s" func-abbrev (cadr result)))
+          ((string-match-p "\\`-?[0-9]+\\.?[0-9]*\\(?:e-?[0-9]+\\)?\\'"
+                           result)
+           (string-to-number result)))))
+#+end_src
+
+* 2026-11-27 datagrid--report-numeric variants
+
+Package at f9e7d4b. "orig + wrap" is the original with the V2 wrapper
+above. The variants match the original on 180 checks and all tests.
+
+| Report   | Rows   | original | orig + wrap | A shared-vec | B one-call |
+|----------+--------+----------+-------------+--------------+------------|
+| ratio    | 1,000  |    281.6 |        54.7 |         14.6 |       14.7 |
+| interval | 1,000  |     80.5 |         4.9 |          6.1 |        8.7 |
+| ordinal  | 1,000  |     67.7 |         3.0 |          1.9 |        2.0 |
+| ratio    | 10,000 |  15220.0 |       501.8 |        205.0 |      179.2 |
+| interval | 10,000 |   5636.9 |        46.1 |         43.3 |       43.9 |
+| ordinal  | 10,000 |   4352.7 |        23.3 |         17.6 |       17.1 |
+
+** Original
+#+begin_src emacs-lisp
+(defun datagrid--report-numeric (datagrid col stats-name code convert include-mad)
+  (datagrid--check datagrid)
+  (let* ((idx (datagrid--resolve-col datagrid col))
+         (vec (datagrid--pull-decoded datagrid idx code))
+         (lst (datagrid--prep-calc-vec vec convert))
+         (stats (cl-loop for statn in stats-name
+                         collect (datagrid-calc-function-wrapper statn lst)))
+         ;; Non-Calc helpers expect plain numbers.
+         (new-dg (datagrid-make
+                  :columns
+                  (vector (datagrid-column-make
+                           :data (datagrid-unknown-type-to-number vec))))))
+    (append
+     (list (datagrid-column-heading
+            (elt (datagrid-columns datagrid)
+                 (datagrid--col-at datagrid idx))))
+     (cl-mapcar #'cons stats-name stats)
+     (list (cons "mode" (datagrid-column-mode new-dg 0)))
+     (list (cons "quartiles" (datagrid-column-quartiles new-dg 0)))
+     (when include-mad
+       (list (cons "median absolute deviation"
+                   (datagrid-column-mad new-dg 0)))))))
+#+end_src
+
+** A, shared vector (benchmarks/datagrid-report-variants.el)
+#+begin_src emacs-lisp
+(defun datagrid--report-numeric-shared-vec (datagrid col stats-name code
+                                                     convert include-mad)
+  (datagrid--check datagrid)
+  (cl-flet ((to-calc (x)
+              (pcase x
+                ((pred integerp) x)
+                ((and (pred floatp) (guard (< (abs x) 1.0e+INF)))
+                 (math-read-number (number-to-string x)))
+                ((or `(float ,(pred integerp) ,(pred integerp))
+                     `(frac ,(pred integerp) ,(pred integerp)))
+                 x)
+                (_ (error "Not a finite number for Calc: %S" x))))
+            (calc (abbrev calc-vec)
+              (let ((result
+                     (calc-eval
+                      (list (list (intern (concat "calcFunc-" abbrev))
+                                  calc-vec)
+                            'calc-internal-prec calc-internal-prec
+                            'calc-display-working-message nil))))
+                (cond ((consp result)
+                       (error "Calc error in %s: %s" abbrev (cadr result)))
+                      ((string-match-p
+                        "\\`-?[0-9]+\\.?[0-9]*\\(?:e-?[0-9]+\\)?\\'" result)
+                       (string-to-number result))))))
+    (let* ((idx (datagrid--resolve-col datagrid col))
+           (vec (datagrid--pull-decoded datagrid idx code))
+           (lst (datagrid--prep-calc-vec vec convert))
+           (calc-vec (cons 'vec (cl-loop for x in lst
+                                         collect (to-calc x))))
+           (stats (cl-loop for statn in stats-name
+                           collect (calc statn calc-vec)))
+           ;; Mode and quartiles need nil kept and strings converted.
+           (plain (datagrid-unknown-type-to-number vec))
+           (new-dg (datagrid-make
+                    :columns (vector (datagrid-column-make :data plain))))
+           (mad (when include-mad
+                  (let* ((nums (seq-keep #'identity plain))
+                         (pos (cl-position "vmedian" stats-name
+                                           :test #'equal))
+                         (median (if pos
+                                     (nth pos stats)
+                                   (calc "vmedian"
+                                         (cons 'vec
+                                               (cl-loop for x in nums
+                                                        collect
+                                                        (to-calc x)))))))
+                    (when median
+                      (calc "vmedian"
+                            (cons 'vec
+                                  (cl-loop for x in nums
+                                           collect (to-calc
+                                                    (abs (- x median)))))))))))
+      (append
+       (list (datagrid-column-heading
+              (elt (datagrid-columns datagrid)
+                   (datagrid--col-at datagrid idx))))
+       (cl-mapcar #'cons stats-name stats)
+       (list (cons "mode" (datagrid-column-mode new-dg 0)))
+       (list (cons "quartiles" (datagrid-column-quartiles new-dg 0)))
+       (when include-mad
+         (list (cons "median absolute deviation" mad)))))))
+#+end_src
+
+** B, one Calc call (benchmarks/datagrid-report-variants.el)
+#+begin_src emacs-lisp
+(defun datagrid--report-numeric-one-call (datagrid col stats-name code
+                                                   convert include-mad)
+  (datagrid--check datagrid)
+  (cl-flet ((to-calc-vec (lst)
+              (cons 'vec
+                    (cl-loop
+                     for x in lst
+                     collect
+                     (pcase x
+                       ((pred integerp) x)
+                       ((and (pred floatp) (guard (< (abs x) 1.0e+INF)))
+                        (math-read-number (number-to-string x)))
+                       ((or `(float ,(pred integerp) ,(pred integerp))
+                            `(frac ,(pred integerp) ,(pred integerp)))
+                        x)
+                       (_ (error "Not a finite number for Calc: %S" x))))))
+            (calc-all (abbrevs calc-vec)
+              ;; Each `$' is CALC-VEC. Results come back one per line.
+              (let ((result
+                     (calc-eval
+                      (list (mapconcat (lambda (a) (concat a "($)"))
+                                       abbrevs ", ")
+                            'calc-internal-prec calc-internal-prec
+                            'calc-display-working-message nil)
+                      "\n" calc-vec)))
+                (when (consp result)
+                  (error "Calc error in %s: %s"
+                         (string-join abbrevs ", ") (cadr result)))
+                (cl-loop
+                 for s in (split-string result "\n")
+                 collect (and (string-match-p
+                               "\\`-?[0-9]+\\.?[0-9]*\\(?:e-?[0-9]+\\)?\\'" s)
+                              (string-to-number s))))))
+    (let* ((idx (datagrid--resolve-col datagrid col))
+           (vec (datagrid--pull-decoded datagrid idx code))
+           (lst (datagrid--prep-calc-vec vec convert))
+           ;; Add a median for MAD when the report does not have one.
+           (pos (and include-mad
+                     (cl-position "vmedian" stats-name :test #'equal)))
+           (extra (and include-mad (not pos)))
+           (results (calc-all (if extra
+                                  (append stats-name '("vmedian"))
+                                stats-name)
+                              (to-calc-vec lst)))
+           (stats (seq-take results (length stats-name)))
+           ;; Mode and quartiles need nil kept and strings converted.
+           (plain (datagrid-unknown-type-to-number vec))
+           (new-dg (datagrid-make
+                    :columns (vector (datagrid-column-make :data plain))))
+           (mad (when include-mad
+                  (let ((nums (seq-keep #'identity plain))
+                        (median (nth (or pos (length stats-name)) results)))
+                    (when median
+                      (car (calc-all
+                            '("vmedian")
+                            (to-calc-vec
+                             (cl-loop for x in nums
+                                      collect (abs (- x median)))))))))))
+      (append
+       (list (datagrid-column-heading
+              (elt (datagrid-columns datagrid)
+                   (datagrid--col-at datagrid idx))))
+       (cl-mapcar #'cons stats-name stats)
+       (list (cons "mode" (datagrid-column-mode new-dg 0)))
+       (list (cons "quartiles" (datagrid-column-quartiles new-dg 0)))
+       (when include-mad
+         (list (cons "median absolute deviation" mad)))))))
+#+end_src
