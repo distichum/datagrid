@@ -389,6 +389,75 @@
                      '(0 . 0))))))
 
 
+;;;; datagrid-from-tsv-file
+
+(ert-deftest datagrid-test-from-tsv-file-csv-mode ()
+  ;; A comma is data, an empty field is kept, and CRLF is accepted.
+  (skip-unless (require 'csv-mode nil t))
+  (datagrid-test-with-csv-file f "a\tb\tc\r\n1\tx, y\t3\r\n4\t\t6\r\n"
+    (should (equal (datagrid-to-alist (datagrid-from-tsv-file f t) t)
+                   '(("a" "1" "4") ("b" "x, y" "") ("c" "3" "6"))))))
+
+(ert-deftest datagrid-test-from-tsv-file-pcsv ()
+  (skip-unless (require 'pcsv nil t))
+  (datagrid-test-with-csv-file f "a\tb\tc\r\n1\tx, y\t3\r\n4\t\t6\r\n"
+    (should (equal (datagrid-to-alist (datagrid-from-tsv-file f t 'pcsv) t)
+                   '(("a" "1" "4") ("b" "x, y" "") ("c" "3" "6"))))))
+
+(ert-deftest datagrid-test-from-tsv-file-without-headings ()
+  (skip-unless (require 'csv-mode nil t))
+  (datagrid-test-with-csv-file f "a\tb\n1\t2\n"
+    (let ((dg (datagrid-from-tsv-file f)))
+      (should (equal (datagrid-get-headings dg) [nil nil]))
+      (should (equal (datagrid-to-alist dg) '(("a" "1") ("b" "2")))))))
+
+(ert-deftest datagrid-test-from-tsv-file-quoted-tab ()
+  (skip-unless (or (locate-library "csv-mode") (locate-library "pcsv")))
+  (datagrid-test-with-csv-file f "a\tb\n\"1\t2\"\t3\n"
+    (let ((expected '(("a" "1\t2") ("b" "3"))))
+      (when (require 'csv-mode nil t)
+        (should (equal (datagrid-to-alist (datagrid-from-tsv-file f t) t)
+                       expected)))
+      (when (require 'pcsv nil t)
+        (should (equal (datagrid-to-alist
+                        (datagrid-from-tsv-file f t 'pcsv) t)
+                       expected))))))
+
+(ert-deftest datagrid-test-from-tsv-file-uneven-rows ()
+  ;; Short rows are padded and long rows signal an error.
+  (skip-unless (or (locate-library "csv-mode") (locate-library "pcsv")))
+  (cl-loop for parser in '(csv-mode pcsv)
+           when (require parser nil t)
+           do (datagrid-test-with-csv-file f "a\tb\n1\n"
+                (should (equal (datagrid-to-alist
+                                (datagrid-from-tsv-file f t parser) t)
+                               '(("a" "1") ("b" nil)))))
+           and do (datagrid-test-with-csv-file f "a\tb\n1\t2\t3\n"
+                    (should-error (datagrid-from-tsv-file f t parser)))))
+
+(ert-deftest datagrid-test-from-tsv-file-empty ()
+  (skip-unless (or (locate-library "csv-mode") (locate-library "pcsv")))
+  (datagrid-test-with-csv-file f ""
+    (cl-loop for parser in '(csv-mode pcsv)
+             when (require parser nil t)
+             do (should (equal (datagrid-dimensions
+                                (datagrid-from-tsv-file f t parser))
+                               '(0 . 0))))))
+
+(ert-deftest datagrid-test-from-tsv-file-csv-still-uses-comma ()
+  ;; Reading a TSV file does not change the separator for CSV files.
+  (skip-unless (require 'pcsv nil t))
+  (datagrid-test-with-csv-file f "a\tb\n1\t2\n"
+    (datagrid-from-tsv-file f t 'pcsv))
+  (datagrid-test-with-csv-file f "a,b\n1,x\ty\n"
+    (should (equal (datagrid-to-alist (datagrid-from-csv-file f t 'pcsv) t)
+                   '(("a" "1") ("b" "x\ty"))))))
+
+(ert-deftest datagrid-test-from-tsv-file-unknown-parser ()
+  (datagrid-test-with-csv-file f "a\tb\n"
+    (should-error (datagrid-from-tsv-file f t 'no-such-parser))))
+
+
 ;;;; datagrid-from-fixed-width-file
 
 (defmacro datagrid-test-with-fwf-file (var text &rest body)

@@ -17,7 +17,7 @@ Add the datagrid directory to your load-path and require datagrid. This also loa
 (require 'datagrid)
 #+end_src
 
-Reading CSV files needs one more package. =datagrid-from-csv-buffer= and the default parser of =datagrid-from-csv-file= use csv-mode. The pcsv parser of =datagrid-from-csv-file= uses pcsv. csv-mode is on GNU ELPA and pcsv is on MELPA. Each is loaded only when it is used.
+Reading CSV and TSV files needs one more package. =datagrid-from-csv-buffer= and the default parser of =datagrid-from-csv-file= and =datagrid-from-tsv-file= use csv-mode. The pcsv parser of the two file functions uses pcsv. csv-mode is on GNU ELPA and pcsv is on MELPA. Each is loaded only when it is used.
 
 * What is a datagrid
 A datagrid is a table of data in which every column has the same number of elements. It is a =cl-defstruct= with three slots:
@@ -133,6 +133,14 @@ A fourth argument, =extend-uneven=, is still accepted but is obsolete and ignore
 
 #+begin_src emacs-lisp
   (datagrid-from-csv-buffer "data.csv" t)
+#+end_src
+
+** From a tsv file
+=datagrid-from-tsv-file (file-path &optional headings parser)=: Create a datagrid from a tab separated file. HEADINGS and PARSER are as in =datagrid-from-csv-file=. Fields are split only at tabs, so a comma is ordinary data, and this does not depend on how csv-mode or pcsv is configured. A field that holds a tab must be in double quotes, as in a CSV file. Backslash escapes such as =\t= are not converted. Short rows are padded with nil and long rows signal an error, as in =datagrid-from-csv-file=.
+
+#+begin_src emacs-lisp
+  (datagrid-from-tsv-file "data.tsv" t)
+  (datagrid-from-tsv-file "data.tsv" t 'pcsv)
 #+end_src
 
 ** From an Org table
@@ -372,6 +380,7 @@ These functions still work but are obsolete since version 1.1. Byte-compiling co
 - Reading an empty CSV buffer or file returns a datagrid with no columns, with either parser. Before, it signaled =wrong-number-of-arguments=. =datagrid-from-alist= returns the same for an empty alist, and =datagrid-safe-transpose= returns nil for empty input.
 - Breaking: =datagrid-from-alist= signals an error when the columns have different lengths. Before, with =extend-uneven= nil, the default, it cut every column to the shortest one and dropped data without a warning. Pass =extend-uneven= non-nil to pad shorter columns with nil.
 - New: =datagrid-from-fixed-width-file= reads a fixed-width data file. A spec of =(HEADING START END)= entries, with positions counted from 1, names the fields to read and where they are.
+- New: =datagrid-from-tsv-file= reads a tab separated file with either CSV parser.
 - New: =datagrid-from-org-table= creates a datagrid from an Org table passed to a code block. It drops horizontal rules and turns numeric headings into strings, so a column headed =40= is found with ="40"=.
 - New: =datagrid-from-vectors= takes =:extend-uneven t= before the vectors, which pads shorter columns as in =datagrid-from-alist=. Without it, columns of different lengths signal an error, as before.
 - Breaking: reading CSV signals an error for a row with more fields than the first row, and the message names the row. Before, the other rows were padded to fit, and with headings the extra column had no heading. Short rows are still padded with nil. This matches pandas, polars, and readr.
