@@ -9,8 +9,9 @@ Emacs 30.2.
 
 * 2026-11-27 Full suite, 10,000 rows x 20 columns
 
-Package at f9e7d4b, benchmarks at 3aaffce. The CSV import cases were
-skipped because csv-mode and pcsv are not installed.
+The datagrid code is from git commit f9e7d4b, and the benchmarks are from
+git commit 3aaffce. The CSV import cases were skipped because csv-mode and
+pcsv are not installed.
 
 | Tier | Case                              |  Best ms |  Mean ms |
 |------+-----------------------------------+----------+----------|
@@ -67,8 +68,8 @@ skipped because csv-mode and pcsv are not installed.
 
 * 2026-11-27 datagrid-calc-function-wrapper variants
 
-Package at f9e7d4b. Each variant was loaded over the package, and
-results match the original on all tests.
+The datagrid code is from git commit f9e7d4b. Each variant was loaded over
+it, and results match the original on all tests.
 
 | Case                            | 1k orig | 1k V1 | 1k V2 | 10k orig | 10k V1 | 10k V2 |
 |---------------------------------+---------+-------+-------+----------+--------+--------|
@@ -154,8 +155,9 @@ results match the original on all tests.
 
 * 2026-11-27 datagrid--report-numeric variants
 
-Package at f9e7d4b. "orig + wrap" is the original with the V2 wrapper
-above. The variants match the original on 180 checks and all tests.
+The datagrid code is from git commit f9e7d4b. "orig + wrap" is the
+original with the V2 wrapper above. The variants match the original
+on 180 checks and all tests.
 
 | Report   | Rows   | original | orig + wrap | A shared-vec | B one-call |
 |----------+--------+----------+-------------+--------------+------------|
@@ -326,4 +328,49 @@ above. The variants match the original on 180 checks and all tests.
        (list (cons "quartiles" (datagrid-column-quartiles new-dg 0)))
        (when include-mad
          (list (cons "median absolute deviation" mad)))))))
+#+end_src
+* 2026-12-01 Counting non-empty values, 10,000 rows x 31 columns
+
+The datagrid code is from git commit 5f6cbce, with uncommitted changes
+to =datagrid-stats.el= that replace the Calc wrapper. The data is the
+first 10,000 rows of a TSV file, read with pcsv. Import time is not
+included. Each case counts the non-empty strings in column 0, and all
+of them return 10000.
+
+"Old" is the wrapper from git commit 5f6cbce, and "proposed" is V2 above.
+"New" is V2 with =cond= in place of =pcase=, as it is now in
+=datagrid-stats.el=.
+
+| Case                                |  Best ms |  Mean ms |
+|-------------------------------------+----------+----------|
+| reduce-vec-calc vcount, old wrapper |  1234.02 |  1245.90 |
+| reduce-vec-calc vcount, proposed    |     1.77 |     1.92 |
+| reduce-vec-calc vcount, new         |     2.08 |     2.48 |
+| reduce-vec, counting lambda         |     0.67 |     0.80 |
+| seq-count on pull                   |     0.70 |     0.71 |
+
+** Cases
+#+begin_src emacs-lisp
+;; reduce-vec-calc vcount, with each wrapper
+(datagrid-reduce-vec-calc dg "vcount" 0 :convert t)
+;; reduce-vec, counting lambda
+(datagrid-reduce-vec dg (lambda (n id) (if (member id '(nil "")) n (1+ n)))
+                     0 :initial-value 0)
+;; seq-count on pull
+(seq-count (lambda (id) (not (member id '(nil "")))) (datagrid-pull dg 0))
+#+end_src
+
+** New helper
+The wrapper body is the same as in V2.
+
+#+begin_src emacs-lisp
+(defun datagrid--calc-number (x)
+  (cond ((integerp x) x)
+        ((and (floatp x) (< (abs x) 1.0e+INF))
+         (math-read-number (number-to-string x)))
+        ((and (memq (car-safe x) '(float frac))
+              (= (length x) 3)
+              (cl-every #'integerp (cdr x)))
+         x)
+        (t (error "Not a finite number for Calc: %S" x))))
 #+end_src

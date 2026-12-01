@@ -189,29 +189,34 @@ Also see Info node `(calc) Function Index'. Usually you will find
 the Emacs Lisp function name followed by the abbreviation. For
 example (calc-vector-mean) [vmean]."
   (require 'calc)
-  (let ((result (calc-eval (list (concat func-abbrev "($)")
-                                 'calc-internal-prec calc-internal-prec
-                                 'calc-display-working-message nil)
-                           nil
-                           (concat "["
-                                   (mapconcat #'datagrid--calc-literal lst ", ")
-                                   "]"))))
+  (require 'calc-ext)
+  ;; Build the formula as a Calc object. Parsing a long list from text
+  ;; is slow.
+  (let* ((vec (cons 'vec (cl-loop for x in lst
+                                  collect (datagrid--calc-number x))))
+         (formula (list (intern (concat "calcFunc-" func-abbrev)) vec))
+         (result (calc-eval (list formula
+                                  'calc-internal-prec calc-internal-prec
+                                  'calc-display-working-message nil))))
     (cond ((consp result)
            (error "Calc error in %s: %s" func-abbrev (cadr result)))
           ((string-match-p "\\`-?[0-9]+\\.?[0-9]*\\(?:e-?[0-9]+\\)?\\'"
                            result)
            (string-to-number result)))))
 
-(defun datagrid--calc-literal (x)
-  "Return the number X as a string that Calc reads back as X.
-X is a Lisp integer, a finite Lisp float, or a Calc float or fraction."
-  (pcase x
-    ((pred integerp) (number-to-string x))
-    ((and (pred floatp) (guard (< (abs x) 1.0e+INF)))
-     (number-to-string x))
-    (`(float ,mant ,exp) (format "%de%d" mant exp))
-    (`(frac ,num ,den) (format "%d:%d" num den))
-    (_ (error "Not a finite number for Calc: %S" x))))
+(defun datagrid--calc-number (x)
+  "Return the number X in Calc's internal form.
+X is a Lisp integer, a finite Lisp float, or a Calc float or fraction.
+Integers and Calc numbers are returned as they are. A Lisp float is
+converted through its printed form. Signal an error for anything else."
+  (cond ((integerp x) x)
+        ((and (floatp x) (< (abs x) 1.0e+INF))
+         (math-read-number (number-to-string x)))
+        ((and (memq (car-safe x) '(float frac))
+              (= (length x) 3)
+              (cl-every #'integerp (cdr x)))
+         x)
+        (t (error "Not a finite number for Calc: %S" x))))
 
 (cl-defun datagrid-reduce-vec-calc (datagrid func-abbrev col &key code convert)
   "Reduce an Emacs Calc function, FUNC-ABBREV, across DATAGRID data.
