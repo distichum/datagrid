@@ -737,11 +737,11 @@ rows that had been blanked out are filled from the backup column.
 
 ** datagrid-pivot-wider
 
-=datagrid-pivot-wider= reshapes long data into wide data, like
-=pivot_wider= in the R package tidyr. Each distinct value in the
-HEADINGS-FROM column becomes a new column, filled from the VALUES-FROM
-column. The =:id-cols= keyword picks the columns that identify a row.
-It defaults to every other column.
+=datagrid-pivot-wider= reshapes long data into wide data, like a pivot
+table. Each distinct value in the HEADINGS-FROM column becomes a new
+column, filled from the VALUES-FROM column. The =:id-cols= keyword
+picks the columns that identify a row. It defaults to every other
+column.
 
 When several rows land in the same cell, =:values-fn= combines them.
 Here each grade becomes a row and each course a column. The cells
@@ -775,11 +775,11 @@ id and heading.
 ** datagrid-pivot-longer
 
 =datagrid-pivot-longer= is the inverse of =datagrid-pivot-wider=. It
-reshapes wide data into long data. Each column in COLS becomes a row
-of its own. The =:headings-to= column holds the old heading and the
-=:values-to= column holds the value. They default to =name= and
-=value=. The other columns identify the row and repeat on each new
-row.
+reshapes wide data into long data is often called "unpivot" in other
+settings. Each column in COLS becomes a row of its own. The
+=:headings-to= column holds the old heading and the =:values-to=
+column holds the value. They default to =name= and =value=. The other
+columns identify the row and repeat on each new row.
 
 Here each student's credit hours and attendance become two rows, with
 the old heading in a =measure= column.
@@ -810,8 +810,8 @@ string are left out. This undoes the empty cells that
 
 * Functions from datagrid-stats.el
 
-This file holds reductions, summary statistics, and the dplyr-style
-verbs whose implementation depends on a reducer.
+This file holds reductions, summary statistics, and verbs whose
+implementation depends on a reducer.
 
 ** datagrid-distinct
 
@@ -1015,11 +1015,10 @@ behavior to your taste.
 
 ** datagrid-count
 
-=datagrid-count= is a friendly wrapper over the frequency machinery.
-It returns a two-column datagrid: the unique values in the named
-column, and a count column. If =:sort= is non-nil, the rows come back
-in descending count order. If =:code= is non-nil, the source column is
-decoded before counting.
+=datagrid-count= returns a two-column datagrid: the unique values in
+the named column, and a count column. If =:sort= is non-nil, the rows
+come back in descending count order. If =:code= is non-nil, the source
+column is decoded before counting.
 
 #+begin_src emacs-lisp
   (datagrid-to-org-table
@@ -1056,6 +1055,47 @@ codes. That is =datagrid-column-decode= being applied inside
 |          5 | 3 |
 
 Without =:sort=, the rows are ordered by value instead of by count.
+
+** datagrid-reduce-vec
+
+=datagrid-reduce-vec= combines the values of one column into a single
+result with an Emacs Lisp function of two arguments. The reduction
+starts from the first value, as in =cl-reduce=. As with the other
+analysis functions, =:code t= decodes the column first, and
+=:convert t= turns numbers stored as strings into numbers.
+
+#+begin_src emacs-lisp
+  (list :total-hrs (datagrid-reduce-vec dg #'+ "credit-hours")
+        :max-hrs   (datagrid-reduce-vec dg #'max "credit-hours")
+        :min-att   (datagrid-reduce-vec dg #'min "attendance")
+        ;; The grade column holds letters. Pass :code t so the
+        ;; numeric codes (0..4) are compared instead.
+        :max-grade (datagrid-reduce-vec dg #'max "grade" :code t))
+#+end_src
+
+#+RESULTS:
+| :total-hrs | 188 | :max-hrs | 18 | :min-att | 0.4 | :max-grade | 4 |
+
+Pass =:initial-value= to start from a value of your own. This is
+needed when the result is not the same kind of thing as the values in
+the column. Here the column holds letter grades and the result is a
+count, so the reduction starts from 0. The function gets the count so
+far as its first argument and the next grade as its second.
+
+#+begin_src emacs-lisp
+  (datagrid-reduce-vec dg
+                       (lambda (n grade) (if (equal grade "A") (1+ n) n))
+                       "grade"
+                       :initial-value 0)
+#+end_src
+
+#+RESULTS:
+: 6
+
+Unlike =datagrid-reduce-vec-calc=, this function does not drop =nil=
+values, so =+= signals an error on a column with gaps. An empty column
+returns the initial value when there is one. Without it, =+= gives 0
+and =max= gives =nil=.
 
 ** datagrid-reduce-vec-calc
 
@@ -1126,15 +1166,15 @@ the column first.
 
 * Functions from datagrid-join.el
 
-The join family follows dplyr's vocabulary. Each join takes two
-datagrids and a =:on= argument that picks the key column. =:on= is a
-heading or index found in both grids, or a cons =(A . B)= when the key
-is column =A= in the first grid and column =B= in the second. Keys are
-compared with =equal=, so the integer =1= and the string ="1"= do not
-match. Convert types first if your sources disagree. Empty keys never
-match. When the right-hand grid has duplicate keys, only the first
-occurrence is used. The older =datagrid-join= takes positional
-arguments, but it is obsolete in favor of =datagrid-left-join=.
+Each join takes two datagrids and a =:on= argument that picks the key
+column. =:on= is a heading or index found in both grids, or a cons =(A
+. B)= when the key is column =A= in the first grid and column =B= in
+the second. Keys are compared with =equal=, so the integer =1= and the
+string ="1"= do not match. Convert types first if your sources
+disagree. Empty keys never match. When the right-hand grid has
+duplicate keys, only the first occurrence is used. The older
+=datagrid-join= takes positional arguments, but it is obsolete in
+favor of =datagrid-left-join=.
 
 For the join examples we need a small second datagrid. The
 =department= column matches the one in =dg=.
