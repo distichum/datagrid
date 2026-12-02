@@ -1298,7 +1298,14 @@ With no other output in play it prints to the echo area."
   "Return the logical column index in DATAGRID with HEADING.
 Headings are compared with `equal'. When several columns share
 HEADING, return the first. Return nil if the heading is not found."
-  (cl-position heading (datagrid-get-headings datagrid) :test #'equal))
+  ;; Search the columns in place. Building the heading vector first
+  ;; cost more than the search, and this runs for every heading lookup.
+  (let ((cols (datagrid-columns datagrid)))
+    (cl-loop for j from 0 below (datagrid--ncols datagrid)
+             when (equal heading
+                         (datagrid-column-heading
+                          (aref cols (datagrid--col-at datagrid j))))
+             return j)))
 
 (define-obsolete-function-alias 'datagrid-col-index-by-header
   #'datagrid-col-index-by-heading "1.1")
