@@ -188,13 +188,25 @@ vgmean, agmean, rms, vsdev, vpsdev, vvar, vpvar, vflat
 Also see Info node `(calc) Function Index'. Usually you will find
 the Emacs Lisp function name followed by the abbreviation. For
 example (calc-vector-mean) [vmean]."
+  (datagrid--calc-eval func-abbrev (datagrid--calc-vec lst)))
+
+(defun datagrid--calc-vec (lst)
+  "Return LST as a Calc vector for `datagrid--calc-eval'.
+LST holds numbers as described in `datagrid-calc-function-wrapper'.
+Converting is the slow step, so convert a list once and pass the
+vector to each call that needs it. Load Calc if it is not loaded."
   (require 'calc)
   (require 'calc-ext)
-  ;; Build the formula as a Calc object. Parsing a long list from text
+  (cons 'vec (cl-loop for x in lst
+                      collect (datagrid--calc-number x))))
+
+(defun datagrid--calc-eval (func-abbrev calc-vec)
+  "Return the Calc function FUNC-ABBREV applied to CALC-VEC.
+CALC-VEC is a vector from `datagrid--calc-vec'. The result is as
+described in `datagrid-calc-function-wrapper'."
+  ;; Pass the formula as a Calc object. Parsing a long list from text
   ;; is slow.
-  (let* ((vec (cons 'vec (cl-loop for x in lst
-                                  collect (datagrid--calc-number x))))
-         (formula (list (intern (concat "calcFunc-" func-abbrev)) vec))
+  (let* ((formula (list (intern (concat "calcFunc-" func-abbrev)) calc-vec))
          (result (calc-eval (list formula
                                   'calc-internal-prec calc-internal-prec
                                   'calc-display-working-message nil))))
@@ -587,9 +599,10 @@ non-nil, append the median absolute deviation."
   (datagrid--check datagrid)
   (let* ((idx (datagrid--resolve-col datagrid col))
          (vec (datagrid--pull-decoded datagrid idx code))
-         (lst (datagrid--prep-calc-vec vec convert))
+         ;; Convert to Calc once and share the vector across statistics.
+         (calc-vec (datagrid--calc-vec (datagrid--prep-calc-vec vec convert)))
          (stats (cl-loop for statn in stats-name
-                         collect (datagrid-calc-function-wrapper statn lst)))
+                         collect (datagrid--calc-eval statn calc-vec)))
          ;; Non-Calc helpers expect plain numbers.
          (new-dg (datagrid-make
                   :columns

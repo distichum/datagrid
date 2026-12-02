@@ -374,3 +374,38 @@ The wrapper body is the same as in V2.
          x)
         (t (error "Not a finite number for Calc: %S" x))))
 #+end_src
+
+* 2026-12-02 Converting once per numeric report
+
+The datagrid code is from git commit 45a12c0, with uncommitted changes
+to =datagrid-stats.el=. The wrapper's body is split into
+=datagrid--calc-vec=, which converts a list to a Calc vector, and
+=datagrid--calc-eval=, which applies one function to that vector. The
+wrapper calls both. =datagrid--report-numeric= now converts the
+column once and passes the vector to every statistic. Converting is
+most of the cost of a Calc call, and the ratio report made 10 of them.
+
+Reports from =report-all-lom=, =report-ratio=, =report-interval=, and
+=report-ordinal= at 1, 2, 7, 1,000, and 10,000 rows match git commit
+45a12c0 exactly, and all tests pass.
+
+| Case                            | 1k old | 1k new | 10k old | 10k new | 100k old | 100k new |
+|---------------------------------+--------+--------+---------+---------+----------+----------|
+| calc wrapper: vmean of score    |   2.53 |   2.38 |   23.23 |   21.13 |   282.15 |   260.71 |
+| calc wrapper: vmedian of score  |   3.53 |   3.05 |   36.00 |   33.93 |   462.35 |   447.70 |
+| report-ratio: score             |  24.15 |   7.94 |  300.05 |   99.91 |  2698.94 |  1065.83 |
+| report-ordinal: rating, decoded |   1.67 |   1.43 |   13.72 |   12.28 |   131.07 |   124.71 |
+| report-all-lom                  |  46.83 |  19.31 |  377.24 |  175.43 |  skipped |  skipped |
+| summarize :by group, Calc vmean |   3.02 |   2.77 |   25.79 |   23.95 |   289.64 |   282.33 |
+
+** Changed bindings in datagrid--report-numeric
+#+begin_src emacs-lisp
+;; Before
+(lst (datagrid--prep-calc-vec vec convert))
+(stats (cl-loop for statn in stats-name
+                collect (datagrid-calc-function-wrapper statn lst)))
+;; After
+(calc-vec (datagrid--calc-vec (datagrid--prep-calc-vec vec convert)))
+(stats (cl-loop for statn in stats-name
+                collect (datagrid--calc-eval statn calc-vec)))
+#+end_src
