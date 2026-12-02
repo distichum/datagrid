@@ -38,6 +38,24 @@
 ;;                          the joins
 ;;   DATAGRID_BENCH_REPEAT  timed runs per case (default 3)
 ;;   DATAGRID_BENCH_ALL     non-empty to run cases past their row limit
+;;   DATAGRID_BENCH_RECORD  history file to append the run to, such as
+;;                          benchmarks/history.dat
+;;   DATAGRID_BENCH_COMMIT  commit to record, for a copy of the code
+;;                          outside git. Otherwise git is asked, and
+;;                          "+changes" marks uncommitted changes.
+;;   DATAGRID_BENCH_MACHINE machine to record, when /proc/cpuinfo is
+;;                          missing or not the description wanted
+;;   DATAGRID_BENCH_NOTE    free text to record with the run
+;;
+;; To record a run for later comparison:
+;;
+;;   DATAGRID_BENCH_RECORD=benchmarks/history.dat \
+;;     DATAGRID_BENCH_SIZES=1000,10000,100000 \
+;;     emacs -Q --batch -L . -L benchmarks -l datagrid-bench \
+;;     -f datagrid-bench-batch
+;;
+;; The source blocks in benchmarks/results.org compare the recorded
+;; runs. See datagrid-bench-history.el for the file format.
 ;;
 ;; Interactively, load this file and call `datagrid-bench-run'.
 ;; Results go to the *datagrid-bench* buffer.
@@ -52,6 +70,7 @@
 (require 'datagrid-verbs)
 (require 'datagrid-stats)
 (require 'datagrid-join)
+(require 'datagrid-bench-history)
 ;; Load Calc now so its load time is not counted in the first Calc case.
 (require 'calc)
 
@@ -628,23 +647,92 @@ Interactively, prompt for FILTER and show the results in the
                                        (error-message-string err)))))))))
     (nreverse results)))
 
+;;;; Recording
+
+(defun datagrid-bench--env (name)
+  "Return the environment variable NAME, or nil when unset or empty."
+  (let ((value (getenv name)))
+    (and value (not (string-empty-p value)) value)))
+
+(defun datagrid-bench--commit ()
+  "Return the datagrid commit being timed, or nil when unknown.
+Use DATAGRID_BENCH_COMMIT when it is set. Otherwise ask git in the
+directory of datagrid.el, and add \"+changes\" when the work tree
+differs from the commit."
+  (or (datagrid-bench--env "DATAGRID_BENCH_COMMIT")
+      (let ((default-directory
+             (file-name-directory (locate-library "datagrid"))))
+        (with-temp-buffer
+          (when (eql 0 (ignore-errors
+                         (call-process "git" nil t nil
+                                       "rev-parse" "--short" "HEAD")))
+            (concat (string-trim (buffer-string))
+                    (unless (eql 0 (call-process "git" nil nil nil
+                                                 "diff" "--quiet" "HEAD"))
+                      "+changes")))))))
+
+(defun datagrid-bench--machine ()
+  "Return a description of the machine, or nil when unknown.
+Use DATAGRID_BENCH_MACHINE when it is set. Otherwise return the CPU
+model name from /proc/cpuinfo."
+  (or (datagrid-bench--env "DATAGRID_BENCH_MACHINE")
+      (when (file-readable-p "/proc/cpuinfo")
+        (with-temp-buffer
+          (insert-file-contents "/proc/cpuinfo")
+          (when (re-search-forward "^model name\\s-*: \\(.*\\)$" nil t)
+            (match-string 1))))))
+
+(defun datagrid-bench--record (results repeat)
+  "Return RESULTS as a run for `datagrid-bench-history-append'.
+RESULTS is a list as returned by `datagrid-bench-run'. REPEAT is the
+number of timed runs per case."
+  (cl-flet ((ms (seconds) (/ (round (* 100000 seconds)) 100.0)))
+    (list :date (format-time-string "%Y-%m-%d")
+          :commit (datagrid-bench--commit)
+          :emacs emacs-version
+          :machine (datagrid-bench--machine)
+          :repeat repeat
+          :note (datagrid-bench--env "DATAGRID_BENCH_NOTE")
+          :results
+          (cl-loop for (nrows name . r) in results
+                   for case = (cl-find name datagrid-bench-cases
+                                       :key (lambda (c) (plist-get c :name))
+                                       :test #'equal)
+                   collect (list nrows (plist-get case :tier) name
+                                 (ms (plist-get r :best))
+                                 (ms (plist-get r :mean)))))))
+
 (defun datagrid-bench-batch ()
   "Run the benchmarks from the command line.
 Read the DATAGRID_BENCH_* environment variables described in the
-commentary of datagrid-bench.el."
+commentary of datagrid-bench.el. When DATAGRID_BENCH_RECORD names a
+file, append the run to it."
+  ;; Make installed packages such as csv-mode loadable under -Q.
+  (require 'package)
+  (package-initialize)
   (let* ((sizes (getenv "DATAGRID_BENCH_SIZES"))
          (filter (getenv "DATAGRID_BENCH_FILTER"))
-         (repeat (getenv "DATAGRID_BENCH_REPEAT"))
+         (repeat (if-let* ((r (datagrid-bench--env "DATAGRID_BENCH_REPEAT")))
+                     (string-to-number r)
+                   datagrid-bench-repeat))
+         (record (datagrid-bench--env "DATAGRID_BENCH_RECORD"))
          (datagrid-bench-ignore-limits
-          (not (string-empty-p (or (getenv "DATAGRID_BENCH_ALL") "")))))
-    ;; Make installed packages such as csv-mode loadable under -Q.
-    (require 'package)
-    (package-initialize)
-    (datagrid-bench-run
-     (and filter (not (string-empty-p filter)) filter)
-     (and sizes (mapcar #'string-to-number
-                        (split-string sizes "[, ]+" t)))
-     (and repeat (string-to-number repeat)))))
+          (not (string-empty-p (or (getenv "DATAGRID_BENCH_ALL") ""))))
+         (results (datagrid-bench-run
+                   (and filter (not (string-empty-p filter)) filter)
+                   (and sizes (mapcar #'string-to-number
+                                      (split-string sizes "[, ]+" t)))
+                   repeat)))
+    (when record
+      (let ((run (datagrid-bench--record results repeat)))
+        (unless (plist-get run :machine)
+          (datagrid-bench--emit
+           (concat "\nWARNING: the machine is unknown. Set"
+                   " DATAGRID_BENCH_MACHINE so its runs are compared"
+                   " only with each other.\n")))
+        (datagrid-bench-history-append record run))
+      (datagrid-bench--emit "\nRecorded the run in %s\n" record))
+    results))
 
 (provide 'datagrid-bench)
 ;;; datagrid-bench.el ends here
