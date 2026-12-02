@@ -284,10 +284,17 @@ Each index is a zero-based logical row number. Column data is
 shared with DATAGRID, and the result records a row-order permutation,
 as with `datagrid-slice' and `datagrid-filter-by-mask'."
   (datagrid--check datagrid)
-  (datagrid--slice-rows datagrid
-                        (cl-loop for i from 0 below (datagrid--nrows datagrid)
-                                 unless (memql i indices)
-                                 collect i)))
+  (let* ((nrows (datagrid--nrows datagrid))
+         (drop (make-bool-vector nrows nil)))
+    ;; Mark rows in a bool-vector. Searching INDICES for every row makes
+    ;; the cost grow with rows times indices.
+    (dolist (i indices)
+      (when (and (natnump i) (< i nrows))
+        (aset drop i t)))
+    (datagrid--slice-rows datagrid
+                          (cl-loop for i from 0 below nrows
+                                   unless (aref drop i)
+                                   collect i))))
 
 (defun datagrid--sort-spec (spec)
   "Normalize a single sort SPEC into a plist.

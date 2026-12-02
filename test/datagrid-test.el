@@ -1311,6 +1311,33 @@
     (should (equal (datagrid-column-heading (datagrid-test-col result 1)) "score"))))
 
 
+;;;; datagrid-remove-row
+
+(ert-deftest datagrid-test-remove-row-several ()
+  (let ((result (datagrid-remove-row (datagrid-test-simple) 1 3)))
+    (should (equal (datagrid-pull result "name") ["Alice" "Carol"]))
+    (should (equal (datagrid-pull result "score") [10 30]))))
+
+(ert-deftest datagrid-test-remove-row-order-and-duplicates ()
+  (let ((result (datagrid-remove-row (datagrid-test-simple) 3 1 1)))
+    (should (equal (datagrid-pull result "name") ["Alice" "Carol"]))))
+
+(ert-deftest datagrid-test-remove-row-ignores-out-of-range ()
+  (let ((result (datagrid-remove-row (datagrid-test-simple) -1 4 99 0)))
+    (should (equal (datagrid-pull result "name") ["Bob" "Carol" "Dave"]))))
+
+(ert-deftest datagrid-test-remove-row-none ()
+  (let ((result (datagrid-remove-row (datagrid-test-simple))))
+    (should (equal (datagrid-pull result "name")
+                   ["Alice" "Bob" "Carol" "Dave"]))))
+
+(ert-deftest datagrid-test-remove-row-logical-index ()
+  ;; Indices are logical rows, so they follow an existing row-order.
+  (let* ((reversed (datagrid-slice (datagrid-test-simple) 3 2 1 0))
+         (result (datagrid-remove-row reversed 0)))
+    (should (equal (datagrid-pull result "name") ["Carol" "Bob" "Alice"]))))
+
+
 ;;;; datagrid-sort
 
 (ert-deftest datagrid-test-sort-numeric-reorders-all-columns ()
