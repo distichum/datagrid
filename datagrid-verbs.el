@@ -770,8 +770,11 @@ The result shares column data with DATAGRID and records a row-order
 permutation, as with `datagrid-filter-by-mask'. Rows keep their
 logical order.
 
-When each column has a test of its own, `datagrid-where' takes the
-tests directly, with no lambda to write.
+Use this function when a test needs values from more than one
+column, as when it compares two columns or keeps a row that passes
+either of two tests. When each column has a test of its own and a row
+must pass them all, use `datagrid-where'. It takes the tests directly,
+with no lambda whose arguments must follow the order of COLS.
 
 Examples:
 
@@ -811,6 +814,11 @@ SPECS alternates column references and tests, as COL TEST COL TEST.
 Each COL is a zero-based logical column index or a heading string.
 A row is kept when its value in each COL passes the TEST after it.
 The same column may appear more than once.
+
+Each TEST sees only its own column, and a row must pass every one.
+For a test that compares columns, or one that keeps a row when either
+of two tests passes, use `datagrid-filter'. Its predicate gets the
+values of all its columns at once.
 
 A TEST that satisfies `functionp' is a predicate, and this includes
 a symbol that names a function. It is called with the value, and

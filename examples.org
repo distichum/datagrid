@@ -649,6 +649,34 @@ predicate. To match a value that is itself a list, a function name, or
 nil, wrap it in a list, as in ='(nil)= for missing cells. A bare nil
 test signals an error, because it would match nothing.
 
+Each test in =datagrid-where= sees only its own column, and a row must
+pass all of them. A filter that compares two columns, or that keeps a
+row when either of two tests passes, needs one predicate that sees
+both values. Use =datagrid-filter= for it. This block keeps the A
+students along with anyone whose attendance was below 70 percent.
+
+#+begin_src emacs-lisp
+  (thread-first dg
+    (datagrid-filter (lambda (grade att)
+                       (or (equal grade "A") (< att 0.7)))
+                     "grade" "attendance")
+    (datagrid-select "student-id" "grade" "attendance")
+    (datagrid-to-org-table))
+#+end_src
+
+#+RESULTS:
+| student-id | grade | attendance |
+|------------+-------+------------|
+| S01        | A     |       0.95 |
+| S04        | A     |       0.98 |
+| S06        | D     |        0.6 |
+| S07        | A     |       0.99 |
+| S09        | F     |        0.4 |
+| S11        | A     |       0.96 |
+| S15        | A     |       0.97 |
+| S16        | D     |       0.55 |
+| S18        | A     |       0.94 |
+
 ** datagrid-select and datagrid-slice
 =datagrid-select (datagrid &rest cols)= \\
 =datagrid-slice (datagrid &rest row-indices)=
