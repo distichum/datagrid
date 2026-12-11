@@ -109,6 +109,7 @@ out again. The examples below show the functions whose behavior is
 non-obvious from their name alone.
 
 ** datagrid-from-alist
+=datagrid-from-alist (alist &optional headings extend-uneven)=
 
 =datagrid-from-alist= turns an association list into a datagrid. The
 keys of the alist become column headings when you pass =t= as the
@@ -140,6 +141,7 @@ The =score= column was only two values long, so the third row gets a
 would have gotten an error that gives the length of each column.
 
 ** datagrid-from-org-table
+=datagrid-from-org-table (table &optional headings)=
 
 =datagrid-from-org-table= reads an Org table that a code block gets
 through =:var=. Org Babel removes the headings row by default, so add
@@ -174,6 +176,7 @@ Empty cells arrive as empty strings, as they do from a CSV file, so
 the filter compares with ="x"= and the empty =40a= cell stays empty.
 
 ** datagrid-from-fixed-width-file
+=datagrid-from-fixed-width-file (file-path spec)=
 
 =datagrid-from-fixed-width-file= reads a file where each field sits at
 the same positions in every line. The file has no headings, so the
@@ -208,6 +211,7 @@ leading zeros in =month= stay, and the blank =day= is an empty
 string. Only =n= is turned into a number.
 
 ** datagrid-column-decode
+=datagrid-column-decode (datagrid col &optional default missing)=
 
 A coded column stores compact values in =:data= and a translation
 alist in =:code=. =datagrid-column-decode= returns a fresh vector with
@@ -239,6 +243,7 @@ keyword argument, in =datagrid-reduce-vec=, =datagrid-count=,
 all call =datagrid-column-decode= internally when you ask them to.
 
 ** datagrid-column-add-code
+=datagrid-column-add-code (datagrid cols code)=
 
 If you imported a column from CSV and want to attach a coding alist
 after the fact, =datagrid-column-add-code= returns a new datagrid in
@@ -280,6 +285,7 @@ they stay fast even on larger datasets. That order vector lives in the
 =row-order= or =col-order= slot of the datagrid struct itself.
 
 ** datagrid-mutate
+=datagrid-mutate (datagrid new-heading fn &rest source-cols)=
 
 =datagrid-mutate= computes one new column row-by-row from one or more
 existing columns. You pass a name for the new column, a function, and
@@ -340,6 +346,7 @@ numeric code in parentheses, like ="A (4)"=. Because the heading
 | S06        | English    | D (1) |            3 |        0.6 | Dissatisfied   |    2025-01-17 |
 
 ** datagrid-rename
+=datagrid-rename (datagrid col-or-renames &optional new-heading)=
 
 You can rename a single column by passing the column reference and the
 new heading, or rename many columns at once by passing an alist of
@@ -360,6 +367,7 @@ and the input is not modified.
 : ["id" "department" "grade" "credit-hours" "attendance" "satisfaction" "start"]
 
 ** datagrid-sort
+=datagrid-sort (datagrid &rest keys)=
 
 =datagrid-sort= reorders the rows of a datagrid by the values in one
 column. It works on numbers, strings, and symbols. Under the hood it
@@ -486,6 +494,8 @@ their original relative order.
 | S05        | History    | B     |            9 |       0.85 | Satisfied      |    2025-01-17 |
 
 ** datagrid-create-mask and datagrid-filter-by-mask
+=datagrid-create-mask (datagrid pred col)= \\
+=datagrid-filter-by-mask (datagrid mask)=
 
 These two functions work together. =datagrid-create-mask= produces a
 vector of =t= and =nil= values, one per row, by applying a predicate
@@ -551,6 +561,7 @@ function.
 | S01        | Math       | A     |           12 |       0.95 | Very satisfied |    2025-01-15 |
 
 ** datagrid-where
+=datagrid-where (datagrid &rest specs)=
 
 =datagrid-where= keeps the rows that pass a test on each of several
 columns. Its arguments after the datagrid alternate a column and a
@@ -639,6 +650,8 @@ nil, wrap it in a list, as in ='(nil)= for missing cells. A bare nil
 test signals an error, because it would match nothing.
 
 ** datagrid-select and datagrid-slice
+=datagrid-select (datagrid &rest cols)= \\
+=datagrid-slice (datagrid &rest row-indices)=
 
 =datagrid-select= projects a subset of columns in the order you name
 them, and =datagrid-slice= picks specific rows by zero-based index.
@@ -663,6 +676,7 @@ readability.
 | S20        | B     |           10 |
 
 ** datagrid-add-row
+=datagrid-add-row (datagrid &rest rows)=
 
 =datagrid-add-row= appends one or more rows at the bottom of a
 datagrid. Each argument after the datagrid is one row: a sequence
@@ -706,6 +720,7 @@ datagrid that means the label strings, not the numeric codes.
 | S22        | Art        | C     |            6 |        0.7 | Neutral           |    2025-01-25 |
 
 ** datagrid-rows-patch
+=datagrid-rows-patch (dg1 dg2 &key on cols)=
 
 This function fills in missing cells of one datagrid using matching
 rows from another. It is meant for the case where you have a primary
@@ -768,6 +783,7 @@ an alist that maps each column in the primary table to the column in
 the secondary table that should provide replacement values.
 
 ** datagrid-coalesce
+=datagrid-coalesce (datagrid &rest col-groups)=
 
 Sometimes you end up with sibling columns that hold the "same"
 information from different sources, such as =email= and =email_2=
@@ -824,6 +840,7 @@ After the call, =grade-backup= is gone from the result and the two
 rows that had been blanked out are filled from the backup column.
 
 ** datagrid-pivot-wider
+=datagrid-pivot-wider (datagrid headings-from values-from &key id-cols values-fn values-fill)=
 
 =datagrid-pivot-wider= reshapes long data into wide data, like a pivot
 table. Each distinct value in the HEADINGS-FROM column becomes a new
@@ -861,6 +878,7 @@ value, which is the usual case for data that is already one row per
 id and heading.
 
 ** datagrid-pivot-longer
+=datagrid-pivot-longer (datagrid cols &key headings-to values-to values-drop-empty)=
 
 =datagrid-pivot-longer= is the inverse of =datagrid-pivot-wider=. It
 reshapes wide data into long data is often called "unpivot" in other
@@ -902,6 +920,7 @@ This file holds reductions, summary statistics, and verbs whose
 implementation depends on a reducer.
 
 ** datagrid-distinct
+=datagrid-distinct (datagrid &rest cols)=
 
 =datagrid-distinct= drops duplicate rows. With no extra arguments, it
 considers the full row. With one or more column references, it
@@ -937,6 +956,7 @@ detection walks the rows once and remembers each cross-column key in a
 hash table.
 
 ** datagrid-group-by
+=datagrid-group-by (datagrid col)=
 
 This function returns a vector whose elements are
 =(group-value sub-result)= pairs. It is closer to the raw machinery
@@ -961,6 +981,7 @@ instead, decode the column first with =datagrid-mutate= and group by
 the decoded column.
 
 ** datagrid-summarize
+=datagrid-summarize (datagrid specs &key by)=
 
 =datagrid-summarize= runs one or more reductions and returns a
 datagrid. Its second argument is a list of specs. Each spec is a plist
@@ -1028,6 +1049,7 @@ with the other verbs in =thread-first=.
 | English    |        5 |        6.2 |               2 |
 
 ** datagrid-summarize-across
+=datagrid-summarize-across (datagrid fn &rest cols)=
 
 This is the verb most newcomers from R or Python actually want:
 "collapse the datagrid to one row per unique combination of these
@@ -1064,6 +1086,7 @@ want a sensible default for them. Here that default is the count of
 values in the group.
 
 ** datagrid-group-modify
+=datagrid-group-modify (datagrid fn &rest key-cols)=
 
 Where =datagrid-summarize-across= always returns one row per group,
 =datagrid-group-modify= lets each group's function return a whole
@@ -1102,6 +1125,7 @@ two students with the fewest credit hours per course. Reverse the per-group
 behavior to your taste.
 
 ** datagrid-count
+=datagrid-count (datagrid col &key sort name code)=
 
 =datagrid-count= returns a two-column datagrid: the unique values in
 the named column, and a count column. If =:sort= is non-nil, the rows
@@ -1145,6 +1169,7 @@ codes. That is =datagrid-column-decode= being applied inside
 Without =:sort=, the rows are ordered by value instead of by count.
 
 ** datagrid-reduce-vec
+=datagrid-reduce-vec (datagrid function col &key code convert initial-value)=
 
 =datagrid-reduce-vec= combines the values of one column into a single
 result with an Emacs Lisp function of two arguments. The reduction
@@ -1186,6 +1211,7 @@ returns the initial value when there is one. Without it, =+= gives 0
 and =max= gives =nil=.
 
 ** datagrid-reduce-vec-calc
+=datagrid-reduce-vec-calc (datagrid func-abbrev col &key code convert)=
 
 This function applies a single-variable Emacs Calc statistic to a
 column. It is the bridge between the datagrid layer and the very rich
@@ -1213,6 +1239,7 @@ the standard deviation of a single value, the result is =nil=.
 | :mean-hrs | 9.4 | :median-hrs | 9.5 | :sdev-hrs | 4.58142703578 | :mean-att | 0.8115 | :mean-sat | 3.75 |
 
 ** datagrid-report-all-lom
+=datagrid-report-all-lom (datagrid)=
 
 This loops over every column of a datagrid and runs the right
 descriptive-statistics report for that column's level of measurement.
@@ -1286,6 +1313,7 @@ For the join examples we need a small second datagrid. The
 #+end_src
 
 ** datagrid-left-join
+=datagrid-left-join (dg1 dg2 &key on cols suffix)=
 
 A left join keeps every row of the first datagrid and attaches the
 matching columns from the second. Rows in the first datagrid that have
@@ -1317,6 +1345,7 @@ it does not appear in the left join's result. That is the defining
 behavior of a left join. Only the left grid drives the output.
 
 ** datagrid-full-join
+=datagrid-full-join (dg1 dg2 &key on cols suffix)=
 
 A full join is the union of the two grids by key. Every row of the
 first grid is kept, then every row of the second grid whose key is
@@ -1363,6 +1392,8 @@ and =enrolled-date= are all =nil=, while =division= and
 =course-credits= show the values from =dg-courses=.
 
 ** datagrid-anti-join and datagrid-semi-join
+=datagrid-anti-join (dg1 dg2 &key on)= \\
+=datagrid-semi-join (dg1 dg2 &key on)=
 
 These two are filters dressed as joins. A semi-join keeps the rows of
 the first datagrid whose key is present in the second, and an anti-join
