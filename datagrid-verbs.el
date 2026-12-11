@@ -782,10 +782,16 @@ Examples:
     (error "No columns given"))
   (let* ((vecs (cl-loop for c in cols
                         collect (datagrid-pull datagrid c)))
-         (kept (cl-loop for r from 0 below (datagrid--nrows datagrid)
-                        when (apply pred (cl-loop for v in vecs
-                                                  collect (aref v r)))
-                        collect r)))
+         (kept (if (cdr vecs)
+                   (cl-loop for r from 0 below (datagrid--nrows datagrid)
+                            when (apply pred (cl-loop for v in vecs
+                                                      collect (aref v r)))
+                            collect r)
+                 ;; One column needs no argument list per row.
+                 (cl-loop for x across (car vecs)
+                          for r from 0
+                          when (funcall pred x)
+                          collect r))))
     (datagrid--slice-rows datagrid kept)))
 
 (defun datagrid--where-test (col test)
