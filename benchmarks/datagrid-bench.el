@@ -414,6 +414,15 @@ with the same NAME is replaced, so reloading this file is safe."
          dg (datagrid-create-mask dg (lambda (x) (> x 500)) "score"))))
 
 (datagrid-bench-define
+ "where: four columns" 2
+ :run (lambda (dg)
+        (datagrid-where dg
+                        "group" "g03"
+                        "metric" '("m1" "m2" "m3")
+                        "rating" '("Agree" "Strongly agree")
+                        "count" (lambda (c) (< c 50)))))
+
+(datagrid-bench-define
  "column-coerce: two columns" 2
  :run (lambda (dg)
         (datagrid-column-coerce dg '((("count" "x01") . 1+)))))

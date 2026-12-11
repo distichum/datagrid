@@ -550,6 +550,94 @@ function.
 |------------+------------+-------+--------------+------------+----------------+---------------|
 | S01        | Math       | A     |           12 |       0.95 | Very satisfied |    2025-01-15 |
 
+** datagrid-where
+
+=datagrid-where= keeps the rows that pass a test on each of several
+columns. Its arguments after the datagrid alternate a column and a
+test, and a row must pass every test to stay. A test is one of three
+things:
+
+- a function, which is called with the cell value, as in
+  =datagrid-filter=
+- a list of allowed values
+- any other single value, which the cell must equal
+
+This example keeps the A and B students in Math or Science. Both tests
+are lists, so each column only has to match one of the values listed.
+
+#+begin_src emacs-lisp
+  (thread-first dg
+    (datagrid-where "department" '("Math" "Science")
+                    "grade" '("A" "B"))
+    (datagrid-select "student-id" "department" "grade")
+    (datagrid-to-org-table))
+#+end_src
+
+#+RESULTS:
+| student-id | department | grade |
+|------------+------------+-------|
+| S01        | Math       | A     |
+| S04        | Science    | A     |
+| S08        | Math       | B     |
+| S13        | Math       | B     |
+| S15        | Science    | A     |
+| S17        | Math       | B     |
+| S20        | Science    | B     |
+
+The "attended a lot AND in a Math class" filter from the mask section
+needs only one call here. The attendance test is a function, and the
+department test is a single value.
+
+#+begin_src emacs-lisp
+  (datagrid-to-org-table
+   (datagrid-where dg
+                   "attendance" (lambda (x) (> x 0.90))
+                   "department" "Math"))
+#+end_src
+
+#+RESULTS:
+| student-id | department | grade | credit-hours | attendance | satisfaction   | enrolled-date |
+|------------+------------+-------+--------------+------------+----------------+---------------|
+| S01        | Math       | A     |           12 |       0.95 | Very satisfied |    2025-01-15 |
+
+Tests are ordinary arguments, so they can come from variables. This
+block keeps the students with a low grade who also carry a light load.
+
+#+begin_src emacs-lisp
+  (let ((low-grades '("C" "D" "F")))
+    (thread-first dg
+      (datagrid-where "grade" low-grades
+                      "credit-hours" (lambda (h) (< h 6)))
+      (datagrid-select "student-id" "grade" "credit-hours")
+      (datagrid-to-org-table)))
+#+end_src
+
+#+RESULTS:
+| student-id | grade | credit-hours |
+|------------+-------+--------------|
+| S03        | C     |            5 |
+| S06        | D     |            3 |
+| S09        | F     |            0 |
+| S16        | D     |            4 |
+
+Values are compared with =equal=, which does not convert between types.
+The =credit-hours= column holds numbers, so the number 10 matches two
+rows and the string ="10"= matches none. Data read from a CSV file holds
+strings until you convert it, for example with =datagrid-column-coerce=.
+
+#+begin_src emacs-lisp
+  (list (datagrid-dimensions (datagrid-where dg "credit-hours" 10))
+        (datagrid-dimensions (datagrid-where dg "credit-hours" "10")))
+#+end_src
+
+#+RESULTS:
+: ((7 . 2) (7 . 0))
+
+A symbol that names a function, such as =#'cl-plusp=, counts as a
+predicate. To match a value that is itself a list, a function name, or
+nil, wrap it in a list, as in ='(nil)= for missing cells. A bare nil
+test signals an error, because it would match nothing.
+
 ** datagrid-select and datagrid-slice
 
 =datagrid-select= projects a subset of columns in the order you name

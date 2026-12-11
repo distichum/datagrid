@@ -1481,6 +1481,146 @@ Skip the test when neither csv-mode nor pcsv is installed."
     (should (equal (datagrid-pull result "name") ["Dave"]))))
 
 
+;;;; datagrid-where
+
+(defun datagrid-test-where-grid ()
+  "Return a datagrid whose cells include lists, symbols, and nil."
+  (datagrid-test-mk
+   (datagrid-column-make :heading "id" :data [1 2 3 4 5])
+   (datagrid-column-make :heading "k" :data ["a" "b" nil "" "c"])
+   (datagrid-column-make :heading "sym" :data [car list foo nil car])
+   (datagrid-column-make :heading "lst" :data [(1 2) (3) nil (1 2) 4])
+   (datagrid-column-make :heading "n" :data [2023 2023.0 "2023" nil 5])))
+
+(ert-deftest datagrid-test-where-single-value ()
+  (let ((result (datagrid-where (datagrid-test-simple) "group" "x")))
+    (should (equal (datagrid-pull result "name") ["Alice" "Carol"]))))
+
+(ert-deftest datagrid-test-where-integer-refs ()
+  (let ((result (datagrid-where (datagrid-test-simple) 2 "y")))
+    (should (equal (datagrid-pull result 0) ["Bob" "Dave"]))))
+
+(ert-deftest datagrid-test-where-value-list ()
+  (let ((result (datagrid-where (datagrid-test-simple)
+                                "name" '("Bob" "Dave" "Zed"))))
+    (should (equal (datagrid-pull result "score") [20 40]))))
+
+(ert-deftest datagrid-test-where-nil-in-list-matches-nil-cells ()
+  (let ((result (datagrid-where (datagrid-test-where-grid) "k" '(nil))))
+    (should (equal (datagrid-pull result "id") [3]))))
+
+(ert-deftest datagrid-test-where-lambda-predicate ()
+  (let ((result (datagrid-where (datagrid-test-simple)
+                                "score" (lambda (s) (> s 25)))))
+    (should (equal (datagrid-pull result "name") ["Carol" "Dave"]))))
+
+(ert-deftest datagrid-test-where-named-predicate ()
+  (let ((result (datagrid-where (datagrid-test-where-grid)
+                                "lst" #'consp)))
+    (should (equal (datagrid-pull result "id") [1 2 4]))))
+
+(ert-deftest datagrid-test-where-specs-and-together ()
+  (let ((result (datagrid-where (datagrid-test-simple)
+                                "group" "y"
+                                "score" (lambda (s) (< s 30)))))
+    (should (equal (datagrid-pull result "name") ["Bob"]))))
+
+(ert-deftest datagrid-test-where-same-column-twice ()
+  (let ((result (datagrid-where (datagrid-test-simple)
+                                "score" (lambda (s) (> s 10))
+                                "score" (lambda (s) (< s 40)))))
+    (should (equal (datagrid-pull result "name") ["Bob" "Carol"]))))
+
+(ert-deftest datagrid-test-where-each-spec-keeps-its-test ()
+  ;; A closure made inside the spec loop would see only the last test.
+  (let ((result (datagrid-where (datagrid-test-simple)
+                                "name" '("Alice" "Bob" "Carol")
+                                "group" '("x"))))
+    (should (equal (datagrid-pull result "name") ["Alice" "Carol"]))))
+
+(ert-deftest datagrid-test-where-wrapped-list-value ()
+  (let ((result (datagrid-where (datagrid-test-where-grid)
+                                "lst" '((1 2)))))
+    (should (equal (datagrid-pull result "id") [1 4]))))
+
+(ert-deftest datagrid-test-where-wrapped-function-symbol ()
+  ;; A bare 'car would be called as a predicate.
+  (let ((result (datagrid-where (datagrid-test-where-grid)
+                                "sym" '(car))))
+    (should (equal (datagrid-pull result "id") [1 5]))))
+
+(ert-deftest datagrid-test-where-equal-is-type-strict ()
+  (let ((dg (datagrid-test-where-grid)))
+    (should (equal (datagrid-pull (datagrid-where dg "n" 2023) "id") [1]))
+    (should (equal (datagrid-pull (datagrid-where dg "n" 2023.0) "id")
+                   [2]))
+    (should (equal (datagrid-pull (datagrid-where dg "n" "2023") "id")
+                   [3]))))
+
+(ert-deftest datagrid-test-where-empty-string-is-a-value ()
+  (let ((result (datagrid-where (datagrid-test-where-grid) "k" "")))
+    (should (equal (datagrid-pull result "id") [4]))))
+
+(ert-deftest datagrid-test-where-predicate-gets-nil-cells ()
+  (let ((result (datagrid-where (datagrid-test-where-grid)
+                                "k" #'null)))
+    (should (equal (datagrid-pull result "id") [3]))))
+
+(ert-deftest datagrid-test-where-nil-test-errors ()
+  (should-error (datagrid-where (datagrid-test-simple) "group" nil)))
+
+(ert-deftest datagrid-test-where-odd-specs-errors ()
+  (should-error (datagrid-where (datagrid-test-simple) "group" "x" "score")))
+
+(ert-deftest datagrid-test-where-bad-heading-errors ()
+  ;; The heading is checked even when an earlier spec matches no rows.
+  (should-error (datagrid-where (datagrid-test-simple)
+                                "group" "none" "nope" 1)))
+
+(ert-deftest datagrid-test-where-no-specs-returns-datagrid ()
+  (let ((dg (datagrid-test-simple)))
+    (should (eq (datagrid-where dg) dg))))
+
+(ert-deftest datagrid-test-where-no-rows-match ()
+  (let ((result (datagrid-where (datagrid-test-simple) "group" "z")))
+    (should (datagridp result))
+    (should (equal (datagrid-dimensions result) '(3 . 0)))))
+
+(ert-deftest datagrid-test-where-follows-row-and-col-order ()
+  (let* ((dg (thread-first (datagrid-test-simple)
+                           (datagrid-sort '(:col "score" :reverse t))
+                           (datagrid-select "score" "name")))
+         (result (datagrid-where dg "score" '(10 30 40))))
+    (should (equal (datagrid-get-headings result) ["score" "name"]))
+    (should (equal (datagrid-pull result "name") ["Dave" "Carol" "Alice"]))))
+
+(ert-deftest datagrid-test-where-shares-columns ()
+  (let* ((dg (datagrid-test-simple))
+         (result (datagrid-where dg "group" "x")))
+    (should (eq (datagrid-columns dg) (datagrid-columns result)))))
+
+(ert-deftest datagrid-test-where-preserves-metadata ()
+  (let ((result (datagrid-where (datagrid-test-coded) "rating" "Agree")))
+    (should (equal (datagrid-pull result 0) ["Agree" "Agree"]))
+    (should (equal (datagrid-column-lom (datagrid-test-col result 0))
+                   "ordinal"))
+    (should (datagrid-column-code (datagrid-test-col result 0)))))
+
+(ert-deftest datagrid-test-where-matches-filter ()
+  (let ((dg (datagrid-test-simple)))
+    (should (equal (datagrid-to-alist
+                    (datagrid-where dg
+                                    "group" "y"
+                                    "score" (lambda (s) (> s 20)))
+                    t)
+                   (datagrid-to-alist
+                    (datagrid-filter dg
+                                     (lambda (g s) (and (equal g "y")
+                                                        (> s 20)))
+                                     "group" "score")
+                    t)))))
+
+
 ;;;; datagrid-group-by
 
 (ert-deftest datagrid-test-group-by-two-groups ()

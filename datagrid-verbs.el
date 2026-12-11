@@ -26,8 +26,8 @@
 ;; Datagrid transformation verbs that take a datagrid and return a
 ;; datagrid: head, mutate, rename, add-column, add-row, add-data,
 ;; set-headings, select, slice, remove-column, remove-row, sort,
-;; rows-patch, coalesce, pivot-wider, pivot-longer, filter, plus the
-;; mask-based filter helpers (create-mask, filter-by-mask).
+;; rows-patch, coalesce, pivot-wider, pivot-longer, filter, where, plus
+;; the mask-based filter helpers (create-mask, filter-by-mask).
 
 ;; Verbs that are tightly coupled to reductions (summarize,
 ;; summarize-across, group-by, group-modify, count, distinct) live in
@@ -770,6 +770,9 @@ The result shares column data with DATAGRID and records a row-order
 permutation, as with `datagrid-filter-by-mask'. Rows keep their
 logical order.
 
+When each column has a test of its own, `datagrid-where' takes the
+tests directly, with no lambda to write.
+
 Examples:
 
   (datagrid-filter dg (lambda (a) (/= a 0)) \"YTDActual\")
@@ -784,6 +787,70 @@ Examples:
                                                   collect (aref v r)))
                         collect r)))
     (datagrid--slice-rows datagrid kept)))
+
+(defun datagrid--where-test (col test)
+  "Return a predicate of one argument that applies TEST to a value.
+TEST is a test for column COL, as described in `datagrid-where'.
+COL is used only in the error signaled when TEST is nil."
+  (cond ((functionp test) test)
+        ((null test)
+         (error "Test for column %S is nil. Use '(nil) to match nil cells"
+                col))
+        ((listp test) (lambda (v) (member v test)))
+        (t (lambda (v) (equal v test)))))
+
+(defun datagrid-where (datagrid &rest specs)
+  "Return the rows of DATAGRID that pass every column test in SPECS.
+SPECS alternates column references and tests, as COL TEST COL TEST.
+Each COL is a zero-based logical column index or a heading string.
+A row is kept when its value in each COL passes the TEST after it.
+The same column may appear more than once.
+
+A TEST that satisfies `functionp' is a predicate, and this includes
+a symbol that names a function. It is called with the value, and
+any non-nil result passes. A non-nil list is a set of allowed
+values, and the value passes when it is `equal' to one of them. Any
+other TEST is a single value, and the value passes when it is
+`equal' to TEST.
+
+To match a value that is itself a list, a symbol that names a
+function, or nil, wrap it in a list, as in \\='((1 2)), \\='(car),
+or \\='(nil). A nil TEST signals an error.
+
+Values are compared with `equal', so 2023, 2023.0, and \"2023\" do
+not match each other. Predicates get missing cells as nil. An empty
+string is a value like any other.
+
+Signal an error when SPECS has an odd number of elements, when a
+TEST is nil, or when a COL names no column. Every COL and TEST is
+checked before any row is tested. With no SPECS, return DATAGRID.
+
+The result shares column data with DATAGRID and records a row-order
+permutation, as with `datagrid-filter'. Rows keep their logical
+order.
+
+Examples:
+
+  (datagrid-where dg \"state\" \"MO\" \"year\" \\='(2023 2024))
+  (datagrid-where dg \"rating\" \\='(\"good\" \"ugly\")
+                  \"high-temp\" (lambda (x) (>= x 20)))"
+  (datagrid--check datagrid)
+  (when (cl-oddp (length specs))
+    (error "SPECS must alternate columns and tests, but has %d elements"
+           (length specs)))
+  (if (null specs)
+      datagrid
+    ;; Each predicate comes from `datagrid--where-test'. A closure made
+    ;; in this loop would capture the loop's TEST, which ends up as the
+    ;; last spec's test.
+    (let* ((pairs (cl-loop for (col test) on specs by #'cddr
+                           collect (cons (datagrid-pull datagrid col)
+                                         (datagrid--where-test col test))))
+           (kept (cl-loop for r from 0 below (datagrid--nrows datagrid)
+                          when (cl-loop for (vec . fn) in pairs
+                                        always (funcall fn (aref vec r)))
+                          collect r)))
+      (datagrid--slice-rows datagrid kept))))
 
 (provide 'datagrid-verbs)
 ;;; datagrid-verbs.el ends here
