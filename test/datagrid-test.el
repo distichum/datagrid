@@ -55,21 +55,14 @@
 
 ;;;; datagrid-safe-transpose
 
-(ert-deftest datagrid-test-safe-transpose-square ()
-  (should (equal (datagrid-safe-transpose '((1 2) (3 4)))
-                 '((1 3) (2 4)))))
-
-(ert-deftest datagrid-test-safe-transpose-uneven-rows ()
-  (should (equal (datagrid-safe-transpose '((1 2 3) (4 5)))
-                 '((1 4) (2 5) (3 nil)))))
-
-(ert-deftest datagrid-test-safe-transpose-vectors ()
-  (should (equal (datagrid-safe-transpose (list [1 2] [3 4]))
-                 '((1 3) (2 4)))))
-
-(ert-deftest datagrid-test-safe-transpose-empty ()
-  (should (null (datagrid-safe-transpose nil)))
-  (should (null (datagrid-safe-transpose []))))
+(ert-deftest datagrid-test-safe-transpose ()
+  ;; Each case is (ROWS EXPECTED). Short rows are padded with nil.
+  (dolist (case '((((1 2) (3 4)) ((1 3) (2 4)))
+                  (((1 2 3) (4 5)) ((1 4) (2 5) (3 nil)))
+                  (([1 2] [3 4]) ((1 3) (2 4)))
+                  (nil nil)
+                  ([] nil)))
+    (should (equal (datagrid-safe-transpose (car case)) (cadr case)))))
 
 
 ;;;; datagrid-unknown-type-to-number
@@ -187,17 +180,10 @@
 
 ;;;; datagridp
 
-(ert-deftest datagrid-test-datagridp-valid ()
-  (should (datagridp (datagrid-test-simple))))
-
-(ert-deftest datagrid-test-datagridp-empty-vector ()
-  (should-not (datagridp [])))
-
-(ert-deftest datagrid-test-datagridp-plain-vector ()
-  (should-not (datagridp [1 2 3])))
-
-(ert-deftest datagrid-test-datagridp-nil ()
-  (should-not (datagridp nil)))
+(ert-deftest datagrid-test-datagridp ()
+  (should (datagridp (datagrid-test-simple)))
+  (dolist (x '([] [1 2 3] nil))
+    (should-not (datagridp x))))
 
 
 ;;;; datagrid-from-alist
@@ -227,8 +213,7 @@
   (let ((err (should-error (datagrid-from-alist '(("a" 1 2 3) ("b" 4 5)) t))))
     (should (string-match-p "((\"a\" . 3) (\"b\" . 2))"
                             (error-message-string err))))
-  (should-error (datagrid-from-alist '((1 2 3) (4 5))))
-  (should-error (datagrid-from-alist '((1 2 3) (4 5)) nil nil)))
+  (should-error (datagrid-from-alist '((1 2 3) (4 5)))))
 
 (ert-deftest datagrid-test-from-alist-extend-uneven-no-headings ()
   (should (equal (datagrid-to-alist (datagrid-from-alist '((1 2 3) (4)) nil t))
@@ -268,6 +253,16 @@
      (unwind-protect (progn ,@body)
        (delete-file ,var))))
 
+(defmacro datagrid-test-each-parser (parser &rest body)
+  "Run BODY once for each installed CSV parser, with PARSER bound to it.
+Skip the test when neither csv-mode nor pcsv is installed."
+  (declare (indent 1))
+  `(progn
+     (skip-unless (or (locate-library "csv-mode") (locate-library "pcsv")))
+     (dolist (,parser '(csv-mode pcsv))
+       (when (require ,parser nil t)
+         ,@body))))
+
 (ert-deftest datagrid-test-from-csv-buffer-with-headings ()
   (skip-unless (require 'csv-mode nil t))
   (datagrid-test-with-csv-buffer "a,b\n1,2\n3,4\n"
@@ -303,43 +298,6 @@
       (should (datagridp dg))
       (should (equal (datagrid-dimensions dg) '(0 . 0))))))
 
-(ert-deftest datagrid-test-from-csv-file-csv-mode ()
-  (skip-unless (require 'csv-mode nil t))
-  (datagrid-test-with-csv-file f "a,b\r\n1,2\r\n"
-    (let ((dg (datagrid-from-csv-file f t)))
-      (should (equal (datagrid-get-headings dg) ["a" "b"]))
-      (should (equal (datagrid-to-alist dg) '(("1") ("2")))))))
-
-(ert-deftest datagrid-test-from-csv-file-pcsv ()
-  (skip-unless (require 'pcsv nil t))
-  (datagrid-test-with-csv-file f "a,b\n1,2\n"
-    (let ((dg (datagrid-from-csv-file f t 'pcsv)))
-      (should (equal (datagrid-get-headings dg) ["a" "b"]))
-      (should (equal (datagrid-to-alist dg) '(("1") ("2")))))))
-
-(ert-deftest datagrid-test-from-csv-file-pcsv-without-headings ()
-  (skip-unless (require 'pcsv nil t))
-  (datagrid-test-with-csv-file f "a,b\n1,2\n"
-    (let ((dg (datagrid-from-csv-file f nil 'pcsv)))
-      (should (equal (datagrid-get-headings dg) [nil nil]))
-      (should (equal (datagrid-to-alist dg) '(("a" "1") ("b" "2")))))))
-
-(ert-deftest datagrid-test-from-csv-file-pcsv-pads-short-rows ()
-  (skip-unless (require 'pcsv nil t))
-  (datagrid-test-with-csv-file f "a,b,c\n1,2,3\n4\n"
-    (should (equal (datagrid-to-alist (datagrid-from-csv-file f t 'pcsv) t)
-                   '(("a" "1" "4") ("b" "2" nil) ("c" "3" nil))))))
-
-(ert-deftest datagrid-test-from-csv-file-pcsv-quoted-fields ()
-  ;; A quoted field may hold a comma, a doubled quote, or a newline.
-  (skip-unless (require 'pcsv nil t))
-  (datagrid-test-with-csv-file f
-      "name,note\nx,\"a, b\"\ny,\"say \"\"hi\"\"\"\nz,\"line 1\nline 2\"\n"
-    (let ((dg (datagrid-from-csv-file f t 'pcsv)))
-      (should (equal (datagrid-pull dg "name") ["x" "y" "z"]))
-      (should (equal (datagrid-pull dg "note")
-                     ["a, b" "say \"hi\"" "line 1\nline 2"])))))
-
 (ert-deftest datagrid-test-from-csv-buffer-long-row-errors ()
   ;; The error names the first row that is too long.
   (skip-unless (require 'csv-mode nil t))
@@ -353,13 +311,40 @@
   (datagrid-test-with-csv-buffer "1\n2,3\n"
     (should-error (datagrid-from-csv-buffer (current-buffer)))))
 
-(ert-deftest datagrid-test-from-csv-file-long-row-errors ()
-  (datagrid-test-with-csv-file f "a,b\n1,2,3\n"
-    (skip-unless (or (locate-library "csv-mode") (locate-library "pcsv")))
-    (when (require 'csv-mode nil t)
-      (should-error (datagrid-from-csv-file f t)))
-    (when (require 'pcsv nil t)
-      (should-error (datagrid-from-csv-file f t 'pcsv)))))
+(ert-deftest datagrid-test-from-csv-file-with-headings ()
+  ;; CRLF line endings are accepted.
+  (datagrid-test-each-parser parser
+    (datagrid-test-with-csv-file f "a,b\r\n1,2\r\n"
+      (let ((dg (datagrid-from-csv-file f t parser)))
+        (should (equal (datagrid-get-headings dg) ["a" "b"]))
+        (should (equal (datagrid-to-alist dg) '(("1") ("2"))))))))
+
+(ert-deftest datagrid-test-from-csv-file-without-headings ()
+  (datagrid-test-each-parser parser
+    (datagrid-test-with-csv-file f "a,b\n1,2\n"
+      (let ((dg (datagrid-from-csv-file f nil parser)))
+        (should (equal (datagrid-get-headings dg) [nil nil]))
+        (should (equal (datagrid-to-alist dg) '(("a" "1") ("b" "2"))))))))
+
+(ert-deftest datagrid-test-from-csv-file-uneven-rows ()
+  ;; Short rows are padded and long rows signal an error.
+  (datagrid-test-each-parser parser
+    (datagrid-test-with-csv-file f "a,b,c\n1,2,3\n4\n"
+      (should (equal (datagrid-to-alist (datagrid-from-csv-file f t parser) t)
+                     '(("a" "1" "4") ("b" "2" nil) ("c" "3" nil)))))
+    (datagrid-test-with-csv-file f "a,b\n1,2,3\n"
+      (should-error (datagrid-from-csv-file f t parser)))))
+
+(ert-deftest datagrid-test-from-csv-file-pcsv-quoted-fields ()
+  ;; A quoted field may hold a comma, a doubled quote, or a newline.
+  ;; Only pcsv reads a field across lines.
+  (skip-unless (require 'pcsv nil t))
+  (datagrid-test-with-csv-file f
+      "name,note\nx,\"a, b\"\ny,\"say \"\"hi\"\"\"\nz,\"line 1\nline 2\"\n"
+    (let ((dg (datagrid-from-csv-file f t 'pcsv)))
+      (should (equal (datagrid-pull dg "name") ["x" "y" "z"]))
+      (should (equal (datagrid-pull dg "note")
+                     ["a, b" "say \"hi\"" "line 1\nline 2"])))))
 
 (ert-deftest datagrid-test-from-csv-file-extend-uneven-obsolete ()
   ;; The fourth argument is left out of the advertised calling
@@ -378,71 +363,48 @@
                          expected)))))))
 
 (ert-deftest datagrid-test-from-csv-file-empty ()
-  ;; Both parsers agree on an empty file.
-  (skip-unless (or (locate-library "csv-mode") (locate-library "pcsv")))
-  (datagrid-test-with-csv-file f ""
-    (when (require 'csv-mode nil t)
-      (should (equal (datagrid-dimensions (datagrid-from-csv-file f t))
-                     '(0 . 0))))
-    (when (require 'pcsv nil t)
-      (should (equal (datagrid-dimensions (datagrid-from-csv-file f t 'pcsv))
+  (datagrid-test-each-parser parser
+    (datagrid-test-with-csv-file f ""
+      (should (equal (datagrid-dimensions (datagrid-from-csv-file f t parser))
                      '(0 . 0))))))
 
 
 ;;;; datagrid-from-tsv-file
 
-(ert-deftest datagrid-test-from-tsv-file-csv-mode ()
+(ert-deftest datagrid-test-from-tsv-file-with-headings ()
   ;; A comma is data, an empty field is kept, and CRLF is accepted.
-  (skip-unless (require 'csv-mode nil t))
-  (datagrid-test-with-csv-file f "a\tb\tc\r\n1\tx, y\t3\r\n4\t\t6\r\n"
-    (should (equal (datagrid-to-alist (datagrid-from-tsv-file f t) t)
-                   '(("a" "1" "4") ("b" "x, y" "") ("c" "3" "6"))))))
-
-(ert-deftest datagrid-test-from-tsv-file-pcsv ()
-  (skip-unless (require 'pcsv nil t))
-  (datagrid-test-with-csv-file f "a\tb\tc\r\n1\tx, y\t3\r\n4\t\t6\r\n"
-    (should (equal (datagrid-to-alist (datagrid-from-tsv-file f t 'pcsv) t)
-                   '(("a" "1" "4") ("b" "x, y" "") ("c" "3" "6"))))))
+  (datagrid-test-each-parser parser
+    (datagrid-test-with-csv-file f "a\tb\tc\r\n1\tx, y\t3\r\n4\t\t6\r\n"
+      (should (equal (datagrid-to-alist (datagrid-from-tsv-file f t parser) t)
+                     '(("a" "1" "4") ("b" "x, y" "") ("c" "3" "6")))))))
 
 (ert-deftest datagrid-test-from-tsv-file-without-headings ()
-  (skip-unless (require 'csv-mode nil t))
-  (datagrid-test-with-csv-file f "a\tb\n1\t2\n"
-    (let ((dg (datagrid-from-tsv-file f)))
-      (should (equal (datagrid-get-headings dg) [nil nil]))
-      (should (equal (datagrid-to-alist dg) '(("a" "1") ("b" "2")))))))
+  (datagrid-test-each-parser parser
+    (datagrid-test-with-csv-file f "a\tb\n1\t2\n"
+      (let ((dg (datagrid-from-tsv-file f nil parser)))
+        (should (equal (datagrid-get-headings dg) [nil nil]))
+        (should (equal (datagrid-to-alist dg) '(("a" "1") ("b" "2"))))))))
 
 (ert-deftest datagrid-test-from-tsv-file-quoted-tab ()
-  (skip-unless (or (locate-library "csv-mode") (locate-library "pcsv")))
-  (datagrid-test-with-csv-file f "a\tb\n\"1\t2\"\t3\n"
-    (let ((expected '(("a" "1\t2") ("b" "3"))))
-      (when (require 'csv-mode nil t)
-        (should (equal (datagrid-to-alist (datagrid-from-tsv-file f t) t)
-                       expected)))
-      (when (require 'pcsv nil t)
-        (should (equal (datagrid-to-alist
-                        (datagrid-from-tsv-file f t 'pcsv) t)
-                       expected))))))
+  (datagrid-test-each-parser parser
+    (datagrid-test-with-csv-file f "a\tb\n\"1\t2\"\t3\n"
+      (should (equal (datagrid-to-alist (datagrid-from-tsv-file f t parser) t)
+                     '(("a" "1\t2") ("b" "3")))))))
 
 (ert-deftest datagrid-test-from-tsv-file-uneven-rows ()
   ;; Short rows are padded and long rows signal an error.
-  (skip-unless (or (locate-library "csv-mode") (locate-library "pcsv")))
-  (cl-loop for parser in '(csv-mode pcsv)
-           when (require parser nil t)
-           do (datagrid-test-with-csv-file f "a\tb\n1\n"
-                (should (equal (datagrid-to-alist
-                                (datagrid-from-tsv-file f t parser) t)
-                               '(("a" "1") ("b" nil)))))
-           and do (datagrid-test-with-csv-file f "a\tb\n1\t2\t3\n"
-                    (should-error (datagrid-from-tsv-file f t parser)))))
+  (datagrid-test-each-parser parser
+    (datagrid-test-with-csv-file f "a\tb\n1\n"
+      (should (equal (datagrid-to-alist (datagrid-from-tsv-file f t parser) t)
+                     '(("a" "1") ("b" nil)))))
+    (datagrid-test-with-csv-file f "a\tb\n1\t2\t3\n"
+      (should-error (datagrid-from-tsv-file f t parser)))))
 
 (ert-deftest datagrid-test-from-tsv-file-empty ()
-  (skip-unless (or (locate-library "csv-mode") (locate-library "pcsv")))
-  (datagrid-test-with-csv-file f ""
-    (cl-loop for parser in '(csv-mode pcsv)
-             when (require parser nil t)
-             do (should (equal (datagrid-dimensions
-                                (datagrid-from-tsv-file f t parser))
-                               '(0 . 0))))))
+  (datagrid-test-each-parser parser
+    (datagrid-test-with-csv-file f ""
+      (should (equal (datagrid-dimensions (datagrid-from-tsv-file f t parser))
+                     '(0 . 0))))))
 
 (ert-deftest datagrid-test-from-tsv-file-csv-still-uses-comma ()
   ;; Reading a TSV file does not change the separator for CSV files.
@@ -560,19 +522,19 @@
                       (datagrid-from-org-table table headings))
                      '(0 . 0))))))
 
-(defvar datagrid-test--babel-result nil
+(defvar datagrid--test-babel-result nil
   "The datagrid built inside the Org Babel block of a test.")
 
 (ert-deftest datagrid-test-from-org-table-babel ()
   ;; What Org Babel passes with :colnames no reads as expected. Babel
   ;; prints a block's value, so the block stores the datagrid instead.
   (skip-unless (require 'ob-emacs-lisp nil t))
-  (setq datagrid-test--babel-result nil)
+  (setq datagrid--test-babel-result nil)
   (with-temp-buffer
     (insert "#+name: tbl\n"
             "| id | 40 |\n|----+----|\n|  1 | x  |\n|  2 |    |\n\n"
             "#+begin_src emacs-lisp :var tbl=tbl :colnames no\n"
-            "  (setq datagrid-test--babel-result\n"
+            "  (setq datagrid--test-babel-result\n"
             "        (datagrid-from-org-table tbl t))\n"
             "  nil\n"
             "#+end_src\n")
@@ -581,7 +543,7 @@
     (search-forward "#+begin_src")
     (let ((org-confirm-babel-evaluate nil))
       (org-babel-execute-src-block)))
-  (let ((dg datagrid-test--babel-result))
+  (let ((dg datagrid--test-babel-result))
     (should (equal (datagrid-get-headings dg) ["id" "40"]))
     (should (equal (datagrid-to-alist dg) '((1 2) ("x" ""))))))
 
@@ -656,7 +618,7 @@
   (should (equal (datagrid-dimensions (datagrid-test-simple)) '(3 . 4))))
 
 (ert-deftest datagrid-test-dimensions-single-column ()
-  (let ((dg (datagrid-test-mk (datagrid-column-make :data [1 2 3 4 5]))))
+  (let ((dg (datagrid-from-vectors [nil 1 2 3 4 5])))
     (should (equal (datagrid-dimensions dg) '(1 . 5)))))
 
 
@@ -697,8 +659,7 @@
                 (datagrid-column-data (datagrid-test-col dg 2))))))
 
 (ert-deftest datagrid-test-set-elt-respects-row-order ()
-  (let* ((dg (datagrid-test-mk
-              (datagrid-column-make :heading "n" :data [3 1 2])))
+  (let* ((dg (datagrid-from-vectors ["n" 3 1 2]))
          (sorted (datagrid-sort dg 0))          ; logical order [1 2 3]
          (result (datagrid-set-elt sorted 0 0 99)))
     (should (equal (datagrid-pull sorted 0) [1 2 3]))
@@ -719,12 +680,6 @@
     (should (equal (datagrid-get-elt dg 0 2) 99))))
 
 
-;;;; datagrid-pull (col data)
-
-(ert-deftest datagrid-test-get-col-data-basic ()
-  (should (equal (datagrid-pull (datagrid-test-simple) 1) [10 20 30 40])))
-
-
 ;;;; datagrid-get-row-data
 
 (ert-deftest datagrid-test-get-row-data-first-row ()
@@ -743,8 +698,7 @@
                  ["name" "score" "group"])))
 
 (ert-deftest datagrid-test-get-headings-nil-headings ()
-  (let ((dg (datagrid-test-mk (datagrid-column-make :data [1 2])
-                         (datagrid-column-make :data [3 4]))))
+  (let ((dg (datagrid-from-vectors [nil 1 2] [nil 3 4])))
     (should (equal (datagrid-get-headings dg) [nil nil]))))
 
 
@@ -752,8 +706,7 @@
 
 (defun datagrid-test-org-grid ()
   "Return a 2-column, 2-row datagrid for Org table tests."
-  (datagrid-test-mk (datagrid-column-make :heading "a" :data ["x" "y"])
-               (datagrid-column-make :heading "b" :data [1.2345 2])))
+  (datagrid-from-vectors ["a" "x" "y"] ["b" 1.2345 2]))
 
 (ert-deftest datagrid-test-to-org-table-default-headings-and-hline ()
   (should (equal (datagrid-to-org-table (datagrid-test-org-grid))
@@ -780,19 +733,17 @@
                  1)))
 
 (ert-deftest datagrid-test-to-org-table-nil-becomes-empty ()
-  (let ((dg (datagrid-test-mk (datagrid-column-make :heading "a"
-                                               :data [nil 1]))))
+  (let ((dg (datagrid-from-vectors ["a" nil 1])))
     (should (equal (datagrid-to-org-table dg)
                    '(("a") hline ("") (1))))))
 
 (ert-deftest datagrid-test-to-org-table-escapes-vertical-bar ()
-  (let ((dg (datagrid-test-mk (datagrid-column-make :heading "a|b"
-                                               :data ["c|d"]))))
+  (let ((dg (datagrid-from-vectors ["a|b" "c|d"])))
     (should (equal (datagrid-to-org-table dg)
                    '(("a\\vert{}b") hline ("c\\vert{}d"))))))
 
 (ert-deftest datagrid-test-to-org-table-no-rows ()
-  (let ((dg (datagrid-test-mk (datagrid-column-make :heading "a" :data []))))
+  (let ((dg (datagrid-from-vectors ["a"])))
     (should (equal (datagrid-to-org-table dg) '(("a") hline)))))
 
 (defun datagrid-test-money-grid ()
@@ -879,7 +830,7 @@
                    dg :format '(("n" . "%d") (1 . "%.2f"))))))
 
 (ert-deftest datagrid-test-to-org-table-format-no-rows ()
-  (let ((dg (datagrid-test-mk (datagrid-column-make :heading "a" :data []))))
+  (let ((dg (datagrid-from-vectors ["a"])))
     (should (equal (datagrid-to-org-table dg :format "%.2f")
                    '(("a") hline)))))
 
@@ -1003,14 +954,11 @@
 
 ;;;; datagrid-col-index-by-heading
 
-(ert-deftest datagrid-test-col-index-by-heading-first ()
-  (should (= (datagrid-col-index-by-heading (datagrid-test-simple) "name") 0)))
-
-(ert-deftest datagrid-test-col-index-by-heading-middle ()
-  (should (= (datagrid-col-index-by-heading (datagrid-test-simple) "score") 1)))
-
-(ert-deftest datagrid-test-col-index-by-heading-not-found ()
-  (should (null (datagrid-col-index-by-heading (datagrid-test-simple) "missing"))))
+(ert-deftest datagrid-test-col-index-by-heading ()
+  (let ((dg (datagrid-test-simple)))
+    (should (= (datagrid-col-index-by-heading dg "name") 0))
+    (should (= (datagrid-col-index-by-heading dg "score") 1))
+    (should (null (datagrid-col-index-by-heading dg "missing")))))
 
 (ert-deftest datagrid-test-col-index-by-heading-logical-order ()
   ;; The index is the logical position, not the stored one.
@@ -1026,8 +974,11 @@
 
 ;;;; datagrid-col-data-by-header
 
-(ert-deftest datagrid-test-col-data-by-header-basic ()
-  (should (equal (datagrid-pull (datagrid-test-simple) "score")
+(ert-deftest datagrid-test-col-data-by-header-still-works ()
+  ;; Obsolete functions keep working until they are removed.
+  (should (equal (with-no-warnings
+                   (datagrid-col-data-by-header (datagrid-test-simple)
+                                                "score"))
                  [10 20 30 40])))
 
 
@@ -1045,7 +996,7 @@
     (should (equal (datagrid-column-decode dg 0) [4 nil]))))
 
 (ert-deftest datagrid-test-column-decode-no-code-returns-data ()
-  (let ((dg (datagrid-test-mk (datagrid-column-make :data [1 2 3]))))
+  (let ((dg (datagrid-from-vectors [nil 1 2 3])))
     (should (equal (datagrid-column-decode dg 0) [1 2 3]))))
 
 (ert-deftest datagrid-test-column-decode-numeric-keys ()
@@ -1072,6 +1023,9 @@
                           :data (vector 'Agree "Agree")
                           :code '(("Agree" . 4))))))
     (should (equal (datagrid-column-decode dg 0) [4 4]))))
+
+
+;;;; datagrid-to-vtable
 
 (ert-deftest datagrid-test-to-vtable ()
   ;; Regression: `make-vtable' is not autoloaded, so this failed unless
@@ -1113,7 +1067,6 @@
 
 (ert-deftest datagrid-test-head-limit-rows ()
   (let* ((h (datagrid-head (datagrid-test-simple) nil 2)))
-    (should (= (length (datagrid-column-data (datagrid-test-col h 0))) 2))
     (should (equal (datagrid-column-data (datagrid-test-col h 0)) ["Alice" "Bob"]))))
 
 (ert-deftest datagrid-test-head-limit-cols ()
@@ -1123,7 +1076,7 @@
 
 (ert-deftest datagrid-test-head-fewer-cols-than-default ()
   "Should not error when datagrid has fewer than 5 columns."
-  (let* ((dg (datagrid-test-mk (datagrid-column-make :heading "a" :data [1 2])))
+  (let* ((dg (datagrid-from-vectors ["a" 1 2]))
          (h (datagrid-head dg)))
     (should (= (datagrid-test-ncols h) 1))))
 
@@ -1160,7 +1113,7 @@
     (should (null (aref (datagrid-column-data (datagrid-test-col result 3)) 3)))))
 
 (ert-deftest datagrid-test-add-column-two-columns-order ()
-  (let* ((dg (datagrid-test-mk (datagrid-column-make :heading "a" :data [1 2])))
+  (let* ((dg (datagrid-from-vectors ["a" 1 2]))
          (col1 (datagrid-column-make :heading "b" :data [3 4]))
          (col2 (datagrid-column-make :heading "c" :data [5 6]))
          (result (datagrid-add-column dg col1 col2)))
@@ -1171,9 +1124,7 @@
 ;;;; datagrid-add-row (via datagrid-add-data)
 
 (ert-deftest datagrid-test-add-row-basic ()
-  (let* ((dg (datagrid-test-mk
-              (datagrid-column-make :heading "a" :data [1 2])
-              (datagrid-column-make :heading "b" :data [3 4])))
+  (let* ((dg (datagrid-from-vectors ["a" 1 2] ["b" 3 4]))
          (result (datagrid-add-data dg '((5 6) (7 8)) t)))
     (should (= (length (datagrid-column-data (datagrid-test-col result 0))) 4))
     (should (equal (datagrid-column-data (datagrid-test-col result 0)) [1 2 5 7]))
@@ -1183,12 +1134,8 @@
 ;;;; datagrid-bind-rows
 
 (ert-deftest datagrid-test-bind-rows-basic ()
-  (let* ((dg1 (datagrid-test-mk
-               (datagrid-column-make :heading "a" :data [1 2])
-               (datagrid-column-make :heading "b" :data [3 4])))
-         (dg2 (datagrid-test-mk
-               (datagrid-column-make :heading "a" :data [5 6])
-               (datagrid-column-make :heading "b" :data [7 8])))
+  (let* ((dg1 (datagrid-from-vectors ["a" 1 2] ["b" 3 4]))
+         (dg2 (datagrid-from-vectors ["a" 5 6] ["b" 7 8]))
          (result (datagrid-bind-rows dg1 dg2)))
     (should (= (datagrid-test-ncols result) 2))
     (should (equal (datagrid-get-headings result) ["a" "b"]))
@@ -1196,23 +1143,15 @@
     (should (equal (datagrid-column-data (datagrid-test-col result 1)) [3 4 7 8]))))
 
 (ert-deftest datagrid-test-bind-rows-aligns-by-heading ()
-  (let* ((dg1 (datagrid-test-mk
-               (datagrid-column-make :heading "a" :data [1 2])
-               (datagrid-column-make :heading "b" :data [3 4])))
-         (dg2 (datagrid-test-mk
-               (datagrid-column-make :heading "b" :data [7 8])
-               (datagrid-column-make :heading "a" :data [5 6])))
+  (let* ((dg1 (datagrid-from-vectors ["a" 1 2] ["b" 3 4]))
+         (dg2 (datagrid-from-vectors ["b" 7 8] ["a" 5 6]))
          (result (datagrid-bind-rows dg1 dg2)))
     (should (equal (datagrid-column-data (datagrid-test-col result 0)) [1 2 5 6]))
     (should (equal (datagrid-column-data (datagrid-test-col result 1)) [3 4 7 8]))))
 
 (ert-deftest datagrid-test-bind-rows-fills-missing-columns ()
-  (let* ((dg1 (datagrid-test-mk
-               (datagrid-column-make :heading "a" :data [1 2])
-               (datagrid-column-make :heading "b" :data [3 4])))
-         (dg2 (datagrid-test-mk
-               (datagrid-column-make :heading "a" :data [5 6])
-               (datagrid-column-make :heading "c" :data [9 10])))
+  (let* ((dg1 (datagrid-from-vectors ["a" 1 2] ["b" 3 4]))
+         (dg2 (datagrid-from-vectors ["a" 5 6] ["c" 9 10]))
          (result (datagrid-bind-rows dg1 dg2)))
     (should (equal (datagrid-get-headings result) ["a" "b" "c"]))
     (should (equal (datagrid-column-data (datagrid-test-col result 0)) [1 2 5 6]))
@@ -1236,14 +1175,13 @@
                    '(("Agree" . 4))))))
 
 (ert-deftest datagrid-test-bind-rows-single-grid ()
-  (let* ((dg (datagrid-test-mk
-              (datagrid-column-make :heading "a" :data [1 2 3])))
+  (let* ((dg (datagrid-from-vectors ["a" 1 2 3]))
          (result (datagrid-bind-rows dg)))
     (should (equal (datagrid-column-data (datagrid-test-col result 0)) [1 2 3]))))
 
 (ert-deftest datagrid-test-bind-rows-skips-nil-args ()
-  (let* ((dg1 (datagrid-test-mk (datagrid-column-make :heading "a" :data [1])))
-         (dg2 (datagrid-test-mk (datagrid-column-make :heading "a" :data [2])))
+  (let* ((dg1 (datagrid-from-vectors ["a" 1]))
+         (dg2 (datagrid-from-vectors ["a" 2]))
          (result (datagrid-bind-rows nil dg1 nil dg2 nil)))
     (should (equal (datagrid-column-data (datagrid-test-col result 0)) [1 2]))))
 
@@ -1252,30 +1190,24 @@
   (should-error (datagrid-bind-rows nil nil)))
 
 (ert-deftest datagrid-test-bind-rows-errors-on-non-datagrid ()
-  (let ((dg (datagrid-test-mk (datagrid-column-make :heading "a" :data [1]))))
+  (let ((dg (datagrid-from-vectors ["a" 1])))
     (should-error (datagrid-bind-rows dg "not a datagrid"))))
 
 (ert-deftest datagrid-test-bind-rows-respects-row-order ()
-  (let* ((dg1 (datagrid-test-mk
-               (datagrid-column-make :heading "a" :data [10 20 30])))
+  (let* ((dg1 (datagrid-from-vectors ["a" 10 20 30]))
          (sorted (datagrid-sort dg1 "a"))
          (reversed (datagrid-make
                     :columns (datagrid-columns sorted)
                     :row-order (vector 2 1 0)))
-         (dg2 (datagrid-test-mk
-               (datagrid-column-make :heading "a" :data [40 50])))
+         (dg2 (datagrid-from-vectors ["a" 40 50]))
          (result (datagrid-bind-rows reversed dg2)))
     (should (equal (datagrid-column-data (datagrid-test-col result 0))
                    [30 20 10 40 50]))))
 
 (ert-deftest datagrid-test-bind-rows-respects-col-order ()
-  (let* ((dg1 (datagrid-test-mk
-               (datagrid-column-make :heading "a" :data [1 2])
-               (datagrid-column-make :heading "b" :data [3 4])))
+  (let* ((dg1 (datagrid-from-vectors ["a" 1 2] ["b" 3 4]))
          (reordered (datagrid-select dg1 "b" "a"))
-         (dg2 (datagrid-test-mk
-               (datagrid-column-make :heading "a" :data [5])
-               (datagrid-column-make :heading "b" :data [6])))
+         (dg2 (datagrid-from-vectors ["a" 5] ["b" 6]))
          (result (datagrid-bind-rows reordered dg2)))
     (should (equal (datagrid-get-headings result) ["b" "a"]))
     (should (equal (datagrid-column-data (datagrid-test-col result 0)) [3 4 6]))
@@ -1341,24 +1273,22 @@
 ;;;; datagrid-sort
 
 (ert-deftest datagrid-test-sort-numeric-reorders-all-columns ()
-  (let* ((dg (datagrid-test-mk
-              (datagrid-column-make :heading "n" :data [3 1 4 1 5])
-              (datagrid-column-make :heading "s" :data ["c" "a" "d" "b" "e"])))
+  (let* ((dg (datagrid-from-vectors ["n" 3 1 4 1 5] ["s" "c" "a" "d" "b" "e"]))
          (result (datagrid-sort dg 0)))
     (should (equal (datagrid-pull result 0) [1 1 3 4 5]))
     (should (equal (datagrid-pull result 1) ["a" "b" "c" "d" "e"]))))
 
 (ert-deftest datagrid-test-sort-string-column ()
-  (let* ((dg (datagrid-test-mk
-              (datagrid-column-make :heading "s" :data ["banana" "apple" "cherry"])
-              (datagrid-column-make :heading "n" :data [2 1 3])))
+  (let* ((dg (datagrid-from-vectors
+              ["s" "banana" "apple" "cherry"]
+              ["n" 2 1 3]))
          (result (datagrid-sort dg 0)))
     (should (equal (datagrid-pull result 0)
                    ["apple" "banana" "cherry"]))
     (should (equal (datagrid-pull result 1) [1 2 3]))))
 
 (ert-deftest datagrid-test-sort-does-not-mutate-original ()
-  (let* ((dg (datagrid-test-mk (datagrid-column-make :data [3 1 2])))
+  (let* ((dg (datagrid-from-vectors [nil 3 1 2]))
          (original-data (copy-sequence
                          (datagrid-column-data (datagrid-test-col dg 0)))))
     (datagrid-sort dg 0)
@@ -1366,43 +1296,34 @@
                    original-data))))
 
 (ert-deftest datagrid-test-sort-spec-reverse ()
-  (let* ((dg (datagrid-test-mk
-              (datagrid-column-make :heading "n" :data [3 1 4 1 5])
-              (datagrid-column-make :heading "s" :data ["c" "a" "d" "b" "e"])))
+  (let* ((dg (datagrid-from-vectors ["n" 3 1 4 1 5] ["s" "c" "a" "d" "b" "e"]))
          (result (datagrid-sort dg '(:col 0 :reverse t))))
     (should (equal (datagrid-pull result 0) [5 4 3 1 1]))
     (should (equal (datagrid-pull result 1) ["e" "d" "c" "a" "b"]))))
 
 (ert-deftest datagrid-test-sort-spec-key-transform ()
-  (let* ((dg (datagrid-test-mk
-              (datagrid-column-make :heading "s"
-                                    :data ["ccc" "a" "bb" "dddd"])))
+  (let* ((dg (datagrid-from-vectors ["s" "ccc" "a" "bb" "dddd"]))
          (result (datagrid-sort dg '(:col 0 :key length))))
     (should (equal (datagrid-pull result 0) ["a" "bb" "ccc" "dddd"]))))
 
 (ert-deftest datagrid-test-sort-spec-custom-lessp ()
-  (let* ((dg (datagrid-test-mk
-              (datagrid-column-make :heading "n" :data [3 1 2])))
+  (let* ((dg (datagrid-from-vectors ["n" 3 1 2]))
          (result (datagrid-sort dg `(:col 0 :lessp ,(lambda (a b) (> a b))))))
     (should (equal (datagrid-pull result 0) [3 2 1]))))
 
 (ert-deftest datagrid-test-sort-multi-key-precedence ()
-  (let* ((dg (datagrid-test-mk
-              (datagrid-column-make :heading "dept"
-                                    :data ["b" "a" "b" "a"])
-              (datagrid-column-make :heading "name"
-                                    :data ["xx" "yyy" "z" "w"])))
+  (let* ((dg (datagrid-from-vectors
+              ["dept" "b" "a" "b" "a"]
+              ["name" "xx" "yyy" "z" "w"]))
          ;; dept ascending, then name length ascending within dept.
          (result (datagrid-sort dg "dept" '(:col "name" :key length))))
     (should (equal (datagrid-pull result 0) ["a" "a" "b" "b"]))
     (should (equal (datagrid-pull result 1) ["w" "yyy" "z" "xx"]))))
 
 (ert-deftest datagrid-test-sort-multi-key-reverse-secondary ()
-  (let* ((dg (datagrid-test-mk
-              (datagrid-column-make :heading "status"
-                                    :data ["ok" "ok" "bad" "ok"])
-              (datagrid-column-make :heading "profit"
-                                    :data [10 -30 5 20])))
+  (let* ((dg (datagrid-from-vectors
+              ["status" "ok" "ok" "bad" "ok"]
+              ["profit" 10 -30 5 20]))
          ;; status ascending, then absolute profit descending.
          (result (datagrid-sort dg "status"
                                 '(:col "profit" :key abs :reverse t))))
@@ -1412,42 +1333,17 @@
 (ert-deftest datagrid-test-sort-multi-key-is-stable ()
   ;; Equal primary keys must preserve original row order (a stable
   ;; tie-break), so the trailing column stays in its input sequence.
-  (let* ((dg (datagrid-test-mk
-              (datagrid-column-make :heading "k" :data ["a" "a" "a"])
-              (datagrid-column-make :heading "tag" :data [1 2 3])))
+  (let* ((dg (datagrid-from-vectors ["k" "a" "a" "a"] ["tag" 1 2 3]))
          (result (datagrid-sort dg "k")))
     (should (equal (datagrid-pull result 1) [1 2 3]))))
 
 (ert-deftest datagrid-test-sort-no-keys-returns-input ()
-  (let* ((dg (datagrid-test-mk (datagrid-column-make :data [3 1 2]))))
+  (let* ((dg (datagrid-from-vectors [nil 3 1 2])))
     (should (equal (datagrid-pull (datagrid-sort dg) 0) [3 1 2]))))
 
 (ert-deftest datagrid-test-sort-bad-spec-signals ()
-  (let ((dg (datagrid-test-mk (datagrid-column-make :data [1 2]))))
+  (let ((dg (datagrid-from-vectors [nil 1 2])))
     (should-error (datagrid-sort dg '(:key length)))))
-
-
-;;;; datagrid-join (deprecated -> datagrid-left-join)
-
-(ert-deftest datagrid-test-join-basic-left-outer ()
-  (let* ((dg1 (datagrid-test-mk
-               (datagrid-column-make :heading "id" :data ["a" "b" "c"])
-               (datagrid-column-make :heading "val" :data [1 2 3])))
-         (dg2 (datagrid-test-mk
-               (datagrid-column-make :heading "id" :data ["b" "c" "a"])
-               (datagrid-column-make :heading "label" :data ["bee" "cee" "ay"])))
-         (result (with-no-warnings (datagrid-join dg1 0 dg2 0 1))))
-    (should (= (datagrid-test-ncols result) 3))
-    (should (equal (datagrid-pull result 2) ["ay" "bee" "cee"]))))
-
-(ert-deftest datagrid-test-join-unmatched-row-is-nil ()
-  (let* ((dg1 (datagrid-test-mk
-               (datagrid-column-make :heading "id" :data ["a" "x" "c"])))
-         (dg2 (datagrid-test-mk
-               (datagrid-column-make :heading "id" :data ["a" "c"])
-               (datagrid-column-make :heading "v" :data [10 30])))
-         (result (with-no-warnings (datagrid-join dg1 0 dg2 0 1))))
-    (should (null (aref (datagrid-pull result 1) 1)))))
 
 
 ;;;; datagrid-create-mask
@@ -1469,7 +1365,6 @@
   (let* ((dg (datagrid-test-simple))
          (result (datagrid-filter-by-mask dg [t nil t nil])))
     (should (datagridp result))
-    (should (= (length (datagrid-pull result 0)) 2))
     (should (equal (datagrid-pull result 0) ["Alice" "Carol"]))
     (should (equal (datagrid-pull result 1) [10 30]))))
 
@@ -1600,9 +1495,7 @@
       (should (equal (aref (cadr group-y) 0) ["Bob" "Dave"])))))
 
 (ert-deftest datagrid-test-group-by-single-group ()
-  (let* ((dg (datagrid-test-mk
-              (datagrid-column-make :heading "g" :data ["a" "a" "a"])
-              (datagrid-column-make :heading "v" :data [1 2 3])))
+  (let* ((dg (datagrid-from-vectors ["g" "a" "a" "a"] ["v" 1 2 3]))
          (result (datagrid-group-by dg 0)))
     (should (= (length result) 1))
     (should (equal (car (aref result 0)) "a"))
@@ -1617,9 +1510,7 @@
                    '((("x") 0 2) (("y") 1 3))))))
 
 (ert-deftest datagrid-test-group-rows-two-keys ()
-  (let ((dg (datagrid-test-mk
-             (datagrid-column-make :heading "a" :data [1 1 2 1])
-             (datagrid-column-make :heading "b" :data ["p" "q" "p" "p"]))))
+  (let ((dg (datagrid-from-vectors ["a" 1 1 2 1] ["b" "p" "q" "p" "p"])))
     (should (equal (datagrid--group-rows dg '(0 1))
                    '(((1 "p") 0 3) ((1 "q") 1) ((2 "p") 2))))))
 
@@ -1630,9 +1521,7 @@
 
 (ert-deftest datagrid-test-group-rows-nil-and-equal-keys ()
   "Nil is its own group and keys are compared with `equal'."
-  (let ((dg (datagrid-test-mk
-             (datagrid-column-make :heading "k"
-                                   :data [nil "a" nil "a" 1 1.0]))))
+  (let ((dg (datagrid-from-vectors ["k" nil "a" nil "a" 1 1.0])))
     (should (equal (datagrid--group-rows dg '(0))
                    '(((nil) 0 2) (("a") 1 3) ((1) 4) ((1.0) 5))))))
 
@@ -1648,8 +1537,7 @@
                    ["Dave" "Bob"]))))
 
 (ert-deftest datagrid-test-group-rows-empty-datagrid ()
-  (let ((dg (datagrid-test-mk
-             (datagrid-column-make :heading "g" :data []))))
+  (let ((dg (datagrid-from-vectors ["g"])))
     (should-not (datagrid--group-rows dg '(0)))
     (should-not (datagrid--group-rows dg nil))))
 
@@ -1664,7 +1552,7 @@
   (should (= (datagrid-reduce-vec (datagrid-test-coded) #'+ 0 :code t) 13)))
 
 (ert-deftest datagrid-test-reduce-vec-with-convert ()
-  (let ((dg (datagrid-test-mk (datagrid-column-make :data ["10" "20" "30"]))))
+  (let ((dg (datagrid-from-vectors [nil "10" "20" "30"])))
     (should (= (datagrid-reduce-vec dg #'+ 0 :convert t) 60))))
 
 (defun datagrid-test-nums (&rest nums)
@@ -1703,7 +1591,7 @@
                  '(1 2 3))))
 
 (ert-deftest datagrid-test-reduce-vec-non-numeric ()
-  (let ((dg (datagrid-test-mk (datagrid-column-make :data ["a" "b" "c"]))))
+  (let ((dg (datagrid-from-vectors [nil "a" "b" "c"])))
     (should (equal (datagrid-reduce-vec dg #'concat 0) "abc"))))
 
 (ert-deftest datagrid-test-reduce-vec-empty-column ()
@@ -1737,16 +1625,14 @@
   (should (= (datagrid-reduce-vec (datagrid-test-coded) #'min 0 :code t) 2)))
 
 (ert-deftest datagrid-test-reduce-vec-convert-negative-strings ()
-  (let ((dg (datagrid-test-mk (datagrid-column-make :data ["-5" "-2" "-9"]))))
+  (let ((dg (datagrid-from-vectors [nil "-5" "-2" "-9"])))
     (should (= (datagrid-reduce-vec dg #'max 0 :convert t) -2))
     (should (= (datagrid-reduce-vec dg #'* 0 :convert t) -90))))
 
 (ert-deftest datagrid-test-reduce-vec-respects-row-order ()
   ;; Sorting, slicing, and filtering set a row-order. The reduction
   ;; must see the logical rows only, in logical order.
-  (let* ((dg (datagrid-test-mk
-              (datagrid-column-make :heading "k" :data [3 1 2 4])
-              (datagrid-column-make :heading "v" :data [-30 -10 -20 -40])))
+  (let* ((dg (datagrid-from-vectors ["k" 3 1 2 4] ["v" -30 -10 -20 -40]))
          (sorted (datagrid-sort dg "k"))
          (sliced (datagrid-slice dg 0 2))
          (filtered (datagrid-filter-by-mask dg [nil t t nil])))
@@ -1760,9 +1646,7 @@
     (should (= (datagrid-reduce-vec filtered #'+ "v") -30))))
 
 (ert-deftest datagrid-test-reduce-vec-respects-col-order ()
-  (let* ((dg (datagrid-test-mk
-              (datagrid-column-make :heading "a" :data [1 2])
-              (datagrid-column-make :heading "b" :data [-5 -6])))
+  (let* ((dg (datagrid-from-vectors ["a" 1 2] ["b" -5 -6]))
          (proj (datagrid-select dg "b" "a")))
     (should (= (datagrid-reduce-vec proj #'max 0) -5))
     (should (= (datagrid-reduce-vec proj #'* 1) 2))))
@@ -1785,46 +1669,21 @@
 ;; Obsolete since 1.1. These tests stay until the function is
 ;; removed, which is no earlier than 2027-05-19.
 
-(ert-deftest datagrid-test-prep-for-calc-is-obsolete ()
-  (should (get 'datagrid-prep-for-calc 'byte-obsolete-info)))
-
-(ert-deftest datagrid-test-prep-for-calc-integer ()
-  (should (= (datagrid-prep-for-calc 42) 42)))
-
-(ert-deftest datagrid-test-prep-for-calc-string-number ()
-  (should (= (datagrid-prep-for-calc "42") 42)))
-
-(ert-deftest datagrid-test-prep-for-calc-nil-returns-nil ()
-  (should (null (datagrid-prep-for-calc nil))))
-
-(ert-deftest datagrid-test-prep-for-calc-empty-string-returns-nil ()
-  (should (null (datagrid-prep-for-calc ""))))
-
-(ert-deftest datagrid-test-prep-for-calc-float-returns-calc-format ()
-  (let ((result (datagrid-prep-for-calc 0.25)))
-    (should (listp result))
-    (should (eq (car result) 'float))))
+(ert-deftest datagrid-test-prep-for-calc ()
+  (should (get 'datagrid-prep-for-calc 'byte-obsolete-info))
+  (pcase-dolist (`(,input ,expected)
+                 '((42 42) ("42" 42) (nil nil) ("" nil) (0.25 (float 25 -2))))
+    (should (equal (datagrid-prep-for-calc input) expected))))
 
 
 ;;;; datagrid-calc-function-wrapper
 
-(ert-deftest datagrid-test-calc-function-wrapper-sum ()
-  (should (= (datagrid-calc-function-wrapper "vsum" '(1 2 3 4 5)) 15.0)))
-
-(ert-deftest datagrid-test-calc-function-wrapper-mean ()
-  (should (= (datagrid-calc-function-wrapper "vmean" '(1 2 3 4 5)) 3.0)))
-
-(ert-deftest datagrid-test-calc-function-wrapper-median-odd ()
-  (should (= (datagrid-calc-function-wrapper "vmedian" '(1 2 3 4 5)) 3.0)))
-
-(ert-deftest datagrid-test-calc-function-wrapper-median-even ()
-  (should (= (datagrid-calc-function-wrapper "vmedian" '(1 2 3 4)) 2.5)))
-
-(ert-deftest datagrid-test-calc-function-wrapper-max ()
-  (should (= (datagrid-calc-function-wrapper "vmax" '(3 1 4 1 5 9)) 9.0)))
-
-(ert-deftest datagrid-test-calc-function-wrapper-count ()
-  (should (= (datagrid-calc-function-wrapper "vcount" '(1 2 3)) 3.0)))
+(ert-deftest datagrid-test-calc-function-wrapper-basic ()
+  (pcase-dolist (`(,fn ,values ,expected)
+                 '(("vsum" (1 2 3 4 5) 15) ("vmean" (1 2 3 4 5) 3)
+                   ("vmedian" (1 2 3 4 5) 3) ("vmedian" (1 2 3 4) 2.5)
+                   ("vmax" (3 1 4 1 5 9) 9) ("vcount" (1 2 3) 3)))
+    (should (= (datagrid-calc-function-wrapper fn values) expected))))
 
 (ert-deftest datagrid-test-calc-function-wrapper-ignores-display-modes ()
   ;; Regression: results were printed with the user's display modes
@@ -1895,21 +1754,21 @@
   (should (= (datagrid-reduce-vec-calc (datagrid-test-coded) "vmean" 0 :code t) 3.25)))
 
 (ert-deftest datagrid-test-reduce-vec-calc-nil-returns-nil-on-empty ()
-  (let ((dg (datagrid-test-mk (datagrid-column-make :data [nil nil nil]))))
+  (let ((dg (datagrid-from-vectors [nil nil nil nil])))
     (should (null (datagrid-reduce-vec-calc dg "vmean" 0 :convert t)))))
 
 
 ;;;; datagrid-column-frequencies
 
 (ert-deftest datagrid-test-column-frequencies-basic ()
-  (let* ((dg (datagrid-test-mk (datagrid-column-make :data ["a" "b" "a" "c" "a"])))
+  (let* ((dg (datagrid-from-vectors [nil "a" "b" "a" "c" "a"]))
          (freq (with-no-warnings (datagrid-column-frequencies dg 0))))
     (should (= (cdr (assoc "a" freq)) 3))
     (should (= (cdr (assoc "b" freq)) 1))
     (should (= (cdr (assoc "c" freq)) 1))))
 
 (ert-deftest datagrid-test-column-frequencies-sorted-descending ()
-  (let* ((dg (datagrid-test-mk (datagrid-column-make :data ["a" "b" "a" "b" "b"])))
+  (let* ((dg (datagrid-from-vectors [nil "a" "b" "a" "b" "b"]))
          (freq (with-no-warnings (datagrid-column-frequencies dg 0))))
     (should (= (cdar freq) 3))
     (should (>= (cdr (nth 0 freq)) (cdr (nth 1 freq))))))
@@ -1924,29 +1783,13 @@
 
 ;;;; datagrid-column-quartiles
 
-(ert-deftest datagrid-test-column-quartiles-returns-four-keys ()
-  (let* ((dg (datagrid-test-mk
-              (datagrid-column-make :data [1 3 5 7 9 11 13 15])))
-         (q (datagrid-column-quartiles dg 0)))
-    (should (assoc "1Q" q))
-    (should (assoc "2Q" q))
-    (should (assoc "3Q" q))
-    (should (assoc "IQR" q))))
-
-(ert-deftest datagrid-test-column-quartiles-iqr-consistent ()
-  (let* ((dg (datagrid-test-mk
-              (datagrid-column-make :data [1 3 5 7 9 11 13 15])))
-         (q (datagrid-column-quartiles dg 0)))
-    (should (= (cdr (assoc "IQR" q))
-               (- (cdr (assoc "3Q" q)) (cdr (assoc "1Q" q)))))))
-
 (ert-deftest datagrid-test-column-quartiles-known-values ()
-  (let* ((dg (datagrid-test-mk
-              (datagrid-column-make :data [15 1 9 3 13 5 11 7])))
+  (let* ((dg (datagrid-from-vectors [nil 15 1 9 3 13 5 11 7]))
          (q (datagrid-column-quartiles dg 0)))
     (should (= (cdr (assoc "1Q" q)) 3.5))
     (should (= (cdr (assoc "2Q" q)) 8))
-    (should (= (cdr (assoc "3Q" q)) 12.5))))
+    (should (= (cdr (assoc "3Q" q)) 12.5))
+    (should (= (cdr (assoc "IQR" q)) 9))))
 
 (ert-deftest datagrid-test-column-quartiles-odd-length-exact ()
   (let* ((dg (datagrid-test-mk
@@ -1958,77 +1801,63 @@
     (should (equal (cdr (assoc "3Q" q)) 12))))
 
 (ert-deftest datagrid-test-column-quartiles-interpolates ()
-  (let* ((dg (datagrid-test-mk (datagrid-column-make :data [4 1 3 2])))
+  (let* ((dg (datagrid-from-vectors [nil 4 1 3 2]))
          (q (datagrid-column-quartiles dg 0)))
     (should (= (cdr (assoc "1Q" q)) 1.25))
     (should (= (cdr (assoc "2Q" q)) 2.5))
     (should (= (cdr (assoc "3Q" q)) 3.75))))
 
 (ert-deftest datagrid-test-column-quartiles-median-matches-calc ()
-  (let ((dg (datagrid-test-mk
-             (datagrid-column-make :data [7 2 19 4 11 3 8 30 1 6]))))
+  (let ((dg (datagrid-from-vectors [nil 7 2 19 4 11 3 8 30 1 6])))
     (should (= (cdr (assoc "2Q" (datagrid-column-quartiles dg 0)))
                (datagrid-reduce-vec-calc dg "vmedian" 0)))))
 
 (ert-deftest datagrid-test-column-quartiles-single-value ()
-  (let* ((dg (datagrid-test-mk (datagrid-column-make :data [42])))
+  (let* ((dg (datagrid-from-vectors [nil 42]))
          (q (datagrid-column-quartiles dg 0)))
     (should (equal (mapcar #'cdr q) '(42 42 42 0)))))
 
 (ert-deftest datagrid-test-column-quartiles-all-nil-returns-nil ()
-  (let* ((dg (datagrid-test-mk (datagrid-column-make :data [nil nil nil]))))
+  (let* ((dg (datagrid-from-vectors [nil nil nil nil])))
     (should (null (datagrid-column-quartiles dg 0)))))
 
-(ert-deftest datagrid-test-column-quartiles-small-column-no-error ()
-  (let* ((dg (datagrid-test-mk (datagrid-column-make :data [1 2 3]))))
-    (should (datagrid-column-quartiles dg 0)))
-  (let* ((dg (datagrid-test-mk (datagrid-column-make :data [42]))))
-    (should (datagrid-column-quartiles dg 0))))
-
 (ert-deftest datagrid-test-column-quartiles-ignores-nil-values ()
-  (let* ((dg (datagrid-test-mk
-              (datagrid-column-make
-               :data [1 nil 3 5 nil 7 9 11 nil 13 15])))
-         (q (datagrid-column-quartiles dg 0)))
-    (should q)))
+  (should (equal (datagrid-column-quartiles
+                  (datagrid-from-vectors [nil 1 nil 3 5 nil 7 9 11 nil 13 15])
+                  0)
+                 (datagrid-column-quartiles
+                  (datagrid-from-vectors [nil 1 3 5 7 9 11 13 15]) 0))))
 
 
 ;;;; datagrid-column-mode
 
 (ert-deftest datagrid-test-column-mode-unimodal-string ()
-  (let* ((dg (datagrid-test-mk
-              (datagrid-column-make :data ["a" "b" "a" "c" "a"]))))
-    (should (equal (datagrid-column-mode dg 0) '("a")))))
+  (should (equal (datagrid-column-mode
+                  (datagrid-from-vectors [nil "a" "b" "a" "c" "a"]) 0)
+                 '("a")))
+  ;; The mode need not be the first value seen.
+  (should (equal (datagrid-column-mode
+                  (datagrid-from-vectors [nil "z" "z" "a" "a" "a"]) 0)
+                 '("a"))))
 
 (ert-deftest datagrid-test-column-mode-unimodal-numeric ()
-  (let* ((dg (datagrid-test-mk (datagrid-column-make :data [1 2 2 3 3 3]))))
+  (let* ((dg (datagrid-from-vectors [nil 1 2 2 3 3 3])))
     (should (equal (datagrid-column-mode dg 0) '(3)))))
 
 (ert-deftest datagrid-test-column-mode-empty-returns-nil ()
-  (let* ((dg (datagrid-test-mk (datagrid-column-make :data []))))
+  (let* ((dg (datagrid-from-vectors [nil])))
     (should (null (datagrid-column-mode dg 0)))))
-
-(ert-deftest datagrid-test-column-mode-no-redundant-sort ()
-  (let* ((dg (datagrid-test-mk
-              (datagrid-column-make :data ["z" "z" "a" "a" "a"])))
-         (mode (datagrid-column-mode dg 0)))
-    (should (equal mode '("a")))))
 
 
 ;;;; datagrid-column-unique
 
 (ert-deftest datagrid-test-column-unique-removes-duplicates ()
-  (let* ((dg (datagrid-test-mk (datagrid-column-make :data ["a" "b" "a" "c"])))
+  (let* ((dg (datagrid-from-vectors [nil "a" "b" "a" "c"]))
          (uniq (datagrid-column-unique dg 0)))
     (should (= (length uniq) 3))
     (should (seq-contains-p uniq "a" #'equal))
     (should (seq-contains-p uniq "b" #'equal))
     (should (seq-contains-p uniq "c" #'equal))))
-
-(ert-deftest datagrid-test-column-unique-no-duplicates-unchanged ()
-  (let* ((dg (datagrid-test-mk (datagrid-column-make :data [1 2 3 4])))
-         (uniq (datagrid-column-unique dg 0)))
-    (should (= (length uniq) 4))))
 
 (ert-deftest datagrid-test-column-unique-with-code ()
   (let* ((uniq (datagrid-column-unique (datagrid-test-coded) 0 t)))
@@ -2038,12 +1867,11 @@
 ;;;; datagrid-column-mad
 
 (ert-deftest datagrid-test-column-mad-basic ()
-  (let* ((dg (datagrid-test-mk (datagrid-column-make :data [1 2 3 4 5]))))
+  (let* ((dg (datagrid-from-vectors [nil 1 2 3 4 5])))
     (should (= (datagrid-column-mad dg 0) 1.0))))
 
 (ert-deftest datagrid-test-column-mad-string-data ()
-  (let* ((dg (datagrid-test-mk
-              (datagrid-column-make :data ["1" "2" "3" "4" "5"]))))
+  (let* ((dg (datagrid-from-vectors [nil "1" "2" "3" "4" "5"])))
     (should (= (datagrid-column-mad dg 0) 1.0))))
 
 
@@ -2061,14 +1889,12 @@
 ;;;; datagrid-to-alist
 
 (ert-deftest datagrid-test-to-alist-without-headings ()
-  (let* ((dg (datagrid-test-mk (datagrid-column-make :heading "a" :data [1 2])
-                          (datagrid-column-make :heading "b" :data [3 4])))
+  (let* ((dg (datagrid-from-vectors ["a" 1 2] ["b" 3 4]))
          (result (datagrid-to-alist dg)))
     (should (equal result '((1 2) (3 4))))))
 
 (ert-deftest datagrid-test-to-alist-with-headings ()
-  (let* ((dg (datagrid-test-mk (datagrid-column-make :heading "a" :data [1 2])
-                          (datagrid-column-make :heading "b" :data [3 4])))
+  (let* ((dg (datagrid-from-vectors ["a" 1 2] ["b" 3 4]))
          (result (datagrid-to-alist dg t)))
     (should (equal result '(("a" 1 2) ("b" 3 4))))))
 
@@ -2118,15 +1944,13 @@
 
 (ert-deftest datagrid-test-report-nominal-cardinality-over-five ()
   ;; Regression: cardinality was the length of the top-5 list.
-  (let* ((dg (datagrid-test-mk (datagrid-column-make
-                           :heading "c" :data ["a" "b" "c" "d" "e" "f" "g" "a"])))
+  (let* ((dg (datagrid-from-vectors ["c" "a" "b" "c" "d" "e" "f" "g" "a"]))
          (report (datagrid-report-nominal dg "c")))
     (should (= (cdr (assoc "cardinality" report)) 7))
     (should (= (length (cdr (assoc "frequency - five or fewer" report))) 5))))
 
 (ert-deftest datagrid-test-report-nominal-cardinality-respects-row-order ()
-  (let* ((dg (datagrid-test-mk (datagrid-column-make
-                           :heading "c" :data ["a" "b" "c" "d" "e" "f" "g"])))
+  (let* ((dg (datagrid-from-vectors ["c" "a" "b" "c" "d" "e" "f" "g"]))
          (sliced (datagrid-slice dg 0 1 2 0)))
     (should (= (cdr (assoc "cardinality" (datagrid-report-nominal sliced 0))) 3))))
 
@@ -2135,20 +1959,19 @@
 
 (ert-deftest datagrid-test-reduce-vec-calc-floats-without-convert ()
   ;; Plain Lisp floats used to need :convert t.
-  (let ((dg (datagrid-test-mk (datagrid-column-make :heading "v" :data [0.5 0.25 1.75]))))
+  (let ((dg (datagrid-from-vectors ["v" 0.5 0.25 1.75])))
     (should (equal (datagrid-reduce-vec-calc dg "vsum" "v") 2.5))
     (should (equal (datagrid-reduce-vec-calc dg "vmax" "v") 1.75))))
 
 (ert-deftest datagrid-test-reduce-vec-calc-sorted-grid ()
-  (let* ((dg (datagrid-test-mk (datagrid-column-make :heading "k" :data [3 1 2 4])
-                          (datagrid-column-make :heading "v" :data [30.5 10 20 40])))
+  (let* ((dg (datagrid-from-vectors ["k" 3 1 2 4] ["v" 30.5 10 20 40]))
          (view (datagrid-slice (datagrid-sort dg "k") 0 1 2)))
     (should (equal (datagrid-reduce-vec-calc view "vsum" "v") 60.5))
     (should (equal (datagrid-reduce-vec-calc view "vmax" "v") 30.5))))
 
 (ert-deftest datagrid-test-report-interval-single-value ()
   ;; Regression: the standard deviation of one value used to signal.
-  (let* ((dg (datagrid-test-mk (datagrid-column-make :heading "v" :data [5])))
+  (let* ((dg (datagrid-from-vectors ["v" 5]))
          (report (datagrid-report-interval dg "v")))
     (should (equal (cdr (assoc "vmean" report)) 5))
     (should (assoc "vsdev" report))
@@ -2156,7 +1979,7 @@
 
 (ert-deftest datagrid-test-reports-all-nil-column ()
   ;; Regression: reports on an all-nil column used to signal.
-  (let ((dg (datagrid-test-mk (datagrid-column-make :heading "v" :data [nil nil]))))
+  (let ((dg (datagrid-from-vectors ["v" nil nil])))
     (dolist (fn '(datagrid-report-ordinal datagrid-report-interval
                                           datagrid-report-ratio))
       (let ((report (funcall fn dg "v")))
@@ -2165,7 +1988,7 @@
 
 (ert-deftest datagrid-test-report-ratio-gmean-of-negative-is-nil ()
   ;; Regression: a complex geometric mean used to come back as 0.
-  (let* ((dg (datagrid-test-mk (datagrid-column-make :heading "v" :data [0.5 -0.5 2.0])))
+  (let* ((dg (datagrid-from-vectors ["v" 0.5 -0.5 2.0]))
          (report (datagrid-report-ratio dg "v")))
     (should (assoc "vgmean" report))
     (should (null (cdr (assoc "vgmean" report))))
@@ -2173,46 +1996,33 @@
 
 (ert-deftest datagrid-test-column-mad-mixed-floats ()
   ;; Median 4.75; deviations 5.25 2.25 2.25 5.75; their median 3.75.
-  (let ((dg (datagrid-test-mk (datagrid-column-make :data [10 2.5 7 -1]))))
+  (let ((dg (datagrid-from-vectors [nil 10 2.5 7 -1])))
     (should (equal (datagrid-column-mad dg 0) 3.75))))
 
 (ert-deftest datagrid-test-column-mad-skips-empty-strings ()
   ;; Regression: "" was dropped from the median but counted as 0 in
   ;; the deviations, giving 4.75.
-  (let ((dg (datagrid-test-mk (datagrid-column-make :data ["10" "2.5" "" "7" "-1"]))))
+  (let ((dg (datagrid-from-vectors [nil "10" "2.5" "" "7" "-1"])))
     (should (equal (datagrid-column-mad dg 0) 3.75))))
 
 (ert-deftest datagrid-test-column-mad-coded-and-empty ()
   (should (equal (datagrid-column-mad (datagrid-test-coded) 0 t) 0.5))
   (should (null (datagrid-column-mad
-                 (datagrid-test-mk (datagrid-column-make :data [nil nil])) 0))))
+                 (datagrid-from-vectors [nil nil nil]) 0))))
 
 
 ;;;; datagrid-report-ordinal
 
-(ert-deftest datagrid-test-report-ordinal-heading-first ()
+(ert-deftest datagrid-test-report-ordinal-stats ()
   (let ((report (datagrid-report-ordinal (datagrid-test-ordinal-dg) 0)))
-    (should (equal (car report) "o"))))
-
-(ert-deftest datagrid-test-report-ordinal-stats-keys ()
-  (let ((report (datagrid-report-ordinal (datagrid-test-ordinal-dg) 0)))
-    (dolist (k '("vcount" "vmin" "vmax" "vmedian" "mode" "quartiles"
-                 "median absolute deviation"))
-      (should (assoc k report)))))
-
-(ert-deftest datagrid-test-report-ordinal-stat-values ()
-  (let ((report (datagrid-report-ordinal (datagrid-test-ordinal-dg) 0)))
+    (should (equal (car report) "o"))
     (should (= (cdr (assoc "vcount" report)) 6.0))
     (should (= (cdr (assoc "vmin" report)) 1.0))
     (should (= (cdr (assoc "vmax" report)) 5.0))
-    (should (= (cdr (assoc "vmedian" report)) 2.5))))
-
-(ert-deftest datagrid-test-report-ordinal-mode-value ()
-  (let ((report (datagrid-report-ordinal (datagrid-test-ordinal-dg) 0)))
-    (should (equal (cdr (assoc "mode" report)) '(2)))))
-
-(ert-deftest datagrid-test-report-ordinal-no-mean-or-sdev ()
-  (let ((report (datagrid-report-ordinal (datagrid-test-ordinal-dg) 0)))
+    (should (= (cdr (assoc "vmedian" report)) 2.5))
+    (should (equal (cdr (assoc "mode" report)) '(2)))
+    (should (assoc "quartiles" report))
+    (should (assoc "median absolute deviation" report))
     (should-not (assoc "vmean" report))
     (should-not (assoc "vsdev" report))))
 
@@ -2234,45 +2044,26 @@
 
 ;;;; datagrid-report-interval
 
-(ert-deftest datagrid-test-report-interval-heading-first ()
+(ert-deftest datagrid-test-report-interval-stats ()
   (let ((report (datagrid-report-interval (datagrid-test-interval-dg) 0)))
-    (should (equal (car report) "i"))))
-
-(ert-deftest datagrid-test-report-interval-stats-keys ()
-  (let ((report (datagrid-report-interval (datagrid-test-interval-dg) 0)))
-    (dolist (k '("vcount" "vmin" "vmax" "vmedian" "vmean" "vsdev"
-                 "mode" "quartiles"))
-      (should (assoc k report)))))
-
-(ert-deftest datagrid-test-report-interval-stat-values ()
-  (let ((report (datagrid-report-interval (datagrid-test-interval-dg) 0)))
+    (should (equal (car report) "i"))
     (should (= (cdr (assoc "vcount" report)) 4.0))
     (should (= (cdr (assoc "vmin" report)) 10.0))
     (should (= (cdr (assoc "vmax" report)) 40.0))
     (should (= (cdr (assoc "vmedian" report)) 25.0))
     (should (= (cdr (assoc "vmean" report)) 25.0))
-    (should (datagrid-test-approx= (cdr (assoc "vsdev" report)) 12.909944487 1e-4))))
-
-(ert-deftest datagrid-test-report-interval-no-gmean-or-rms ()
-  (let ((report (datagrid-report-interval (datagrid-test-interval-dg) 0)))
+    (should (datagrid-test-approx= (cdr (assoc "vsdev" report)) 12.909944487 1e-4))
+    (should (assoc "mode" report))
+    (should (assoc "quartiles" report))
     (should-not (assoc "vgmean" report))
     (should-not (assoc "rms" report))))
 
 
 ;;;; datagrid-report-ratio
 
-(ert-deftest datagrid-test-report-ratio-heading-first ()
+(ert-deftest datagrid-test-report-ratio-stats ()
   (let ((report (datagrid-report-ratio (datagrid-test-ratio-dg) 0)))
-    (should (equal (car report) "r"))))
-
-(ert-deftest datagrid-test-report-ratio-stats-keys ()
-  (let ((report (datagrid-report-ratio (datagrid-test-ratio-dg) 0)))
-    (dolist (k '("vcount" "vmin" "vmax" "vmedian" "vmean" "vgmean"
-                 "vsdev" "rms" "mode" "quartiles"))
-      (should (assoc k report)))))
-
-(ert-deftest datagrid-test-report-ratio-stat-values ()
-  (let ((report (datagrid-report-ratio (datagrid-test-ratio-dg) 0)))
+    (should (equal (car report) "r"))
     (should (= (cdr (assoc "vcount" report)) 5.0))
     (should (= (cdr (assoc "vmin" report)) 1.0))
     (should (= (cdr (assoc "vmax" report)) 5.0))
@@ -2280,7 +2071,9 @@
     (should (= (cdr (assoc "vmean" report)) 3.0))
     (should (datagrid-test-approx= (cdr (assoc "vsdev" report)) 1.5811388 1e-4))
     (should (datagrid-test-approx= (cdr (assoc "vgmean" report)) 2.6051710 1e-4))
-    (should (datagrid-test-approx= (cdr (assoc "rms" report)) 3.3166247 1e-4))))
+    (should (datagrid-test-approx= (cdr (assoc "rms" report)) 3.3166247 1e-4))
+    (should (assoc "mode" report))
+    (should (assoc "quartiles" report))))
 
 (ert-deftest datagrid-test-report-ratio-with-convert ()
   (let* ((dg (datagrid-test-mk
@@ -2425,9 +2218,7 @@
                    ["Alice:10" "Bob:20" "Carol:30" "Dave:40"]))))
 
 (ert-deftest datagrid-test-count-returns-datagrid ()
-  (let* ((dg (datagrid-test-mk (datagrid-column-make
-                           :heading "name"
-                           :data ["a" "b" "a" "c" "b" "a"])))
+  (let* ((dg (datagrid-from-vectors ["name" "a" "b" "a" "c" "b" "a"]))
          (out (datagrid-count dg "name"))
          (sorted (datagrid-count dg "name" :sort t :name "freq")))
     (should (equal (datagrid-get-headings out) ["name" "n"]))
@@ -2437,10 +2228,9 @@
     (should (equal (datagrid-pull sorted 1) [3 2 1]))))
 
 (ert-deftest datagrid-test-distinct-row-and-column-forms ()
-  (let* ((dg (datagrid-test-mk (datagrid-column-make
-                           :heading "name" :data ["a" "b" "a" "c" "b"])
-                          (datagrid-column-make
-                           :heading "v" :data [1 2 1 3 9])))
+  (let* ((dg (datagrid-from-vectors
+              ["name" "a" "b" "a" "c" "b"]
+              ["v" 1 2 1 3 9]))
          (col-only (datagrid-distinct dg "name"))
          (rows (datagrid-distinct dg))
          (subset (datagrid-distinct dg "name" "v")))
@@ -2462,8 +2252,7 @@
 
 (ert-deftest datagrid-test-summarize-negative-and-product ()
   ;; Regression: the 0 seed leaked through summarize too.
-  (let* ((dg (datagrid-test-mk
-              (datagrid-column-make :heading "v" :data [-4 -2 -8])))
+  (let* ((dg (datagrid-from-vectors ["v" -4 -2 -8]))
          (out (datagrid-summarize
                dg
                '((:name "max" :fn max :col "v")
@@ -2474,8 +2263,7 @@
                    '(("max" -2) ("min" -8) ("prod" -64) ("sum" -14))))))
 
 (ert-deftest datagrid-test-summarize-initial-value ()
-  (let* ((dg (datagrid-test-mk
-              (datagrid-column-make :heading "v" :data [1 2 3])))
+  (let* ((dg (datagrid-from-vectors ["v" 1 2 3]))
          (out (datagrid-summarize
                dg
                '((:name "seeded" :fn + :col "v" :initial-value 10)
@@ -2488,8 +2276,7 @@
                      ("unseeded" 6))))))
 
 (ert-deftest datagrid-test-summarize-calc-ignores-initial-value ()
-  (let* ((dg (datagrid-test-mk
-              (datagrid-column-make :heading "v" :data [1 2 3])))
+  (let* ((dg (datagrid-from-vectors ["v" 1 2 3]))
          (out (datagrid-summarize
                dg '((:name "m" :fn "vmax" :col "v" :calc t
                            :initial-value 100)))))
@@ -2524,8 +2311,7 @@
 
 (ert-deftest datagrid-test-summarize-ungrouped-empty-datagrid ()
   "Without BY, an empty datagrid still gives one row."
-  (let* ((dg (datagrid-test-mk
-              (datagrid-column-make :heading "v" :data [])))
+  (let* ((dg (datagrid-from-vectors ["v"]))
          (out (datagrid-summarize
                dg '((:name "sum" :fn + :col "v")
                     (:name "max" :fn max :col "v")))))
@@ -2555,13 +2341,10 @@
                    (datagrid-to-alist by-list t)))))
 
 (ert-deftest datagrid-test-summarize-by-two-columns ()
-  (let* ((dg (datagrid-test-mk
-              (datagrid-column-make :heading "site"
-                                    :data ["a" "a" "b" "a" "b"])
-              (datagrid-column-make :heading "year"
-                                    :data [1 2 1 1 1])
-              (datagrid-column-make :heading "v"
-                                    :data [1 10 100 2 200])))
+  (let* ((dg (datagrid-from-vectors
+              ["site" "a" "a" "b" "a" "b"]
+              ["year" 1 2 1 1 1]
+              ["v" 1 10 100 2 200]))
          (out (datagrid-summarize
                dg '((:name "sum" :fn + :col "v"))
                :by '("site" "year"))))
@@ -2606,9 +2389,7 @@
     (should (equal (datagrid-pull out "coded-max") [5 5]))))
 
 (ert-deftest datagrid-test-summarize-by-nil-key-is-a-group ()
-  (let* ((dg (datagrid-test-mk
-              (datagrid-column-make :heading "g" :data ["a" nil "a" nil])
-              (datagrid-column-make :heading "v" :data [1 2 3 4])))
+  (let* ((dg (datagrid-from-vectors ["g" "a" nil "a" nil] ["v" 1 2 3 4]))
          (out (datagrid-summarize
                dg '((:name "sum" :fn + :col "v")) :by "g")))
     (should (equal (datagrid-pull out "g") ["a" nil]))
@@ -2646,9 +2427,7 @@
 
 (ert-deftest datagrid-test-summarize-bad-column-errors-without-rows ()
   "Column references are checked even when there are no groups."
-  (let ((dg (datagrid-test-mk
-             (datagrid-column-make :heading "g" :data [])
-             (datagrid-column-make :heading "v" :data []))))
+  (let ((dg (datagrid-from-vectors ["g"] ["v"])))
     (should-error (datagrid-summarize
                    dg '((:name "sum" :fn + :col "missing")) :by "g"))
     (should-error (datagrid-summarize
@@ -2664,12 +2443,12 @@
 
 
 (ert-deftest datagrid-test-rows-patch-fills-only-empties ()
-  (let* ((a (datagrid-test-mk (datagrid-column-make :heading "id" :data [1 2 3 4])
-                         (datagrid-column-make :heading "name"
-                                               :data ["alice" nil "" "dave"])))
-         (b (datagrid-test-mk (datagrid-column-make :heading "id" :data [1 2 3 5])
-                         (datagrid-column-make :heading "name"
-                                               :data ["A." "bob" "carol" "ed"])))
+  (let* ((a (datagrid-from-vectors
+             ["id" 1 2 3 4]
+             ["name" "alice" nil "" "dave"]))
+         (b (datagrid-from-vectors
+             ["id" 1 2 3 5]
+             ["name" "A." "bob" "carol" "ed"]))
          (out (datagrid-rows-patch a b :on "id"
                                    :cols '(("name" . "name")))))
     (should (equal (datagrid-pull out "name")
@@ -2678,10 +2457,8 @@
     (should (equal (datagrid-pull a "name") ["alice" nil "" "dave"]))))
 
 (ert-deftest datagrid-test-rows-patch-on-cons-and-int-cols ()
-  (let* ((a (datagrid-test-mk (datagrid-column-make :heading "akey" :data [1 2 3])
-                         (datagrid-column-make :heading "v"    :data [nil nil 9])))
-         (b (datagrid-test-mk (datagrid-column-make :heading "bkey" :data [2 1 3])
-                         (datagrid-column-make :heading "w"    :data [20 10 30])))
+  (let* ((a (datagrid-from-vectors ["akey" 1 2 3] ["v" nil nil 9]))
+         (b (datagrid-from-vectors ["bkey" 2 1 3] ["w" 20 10 30]))
          (out (datagrid-rows-patch a b :on '("akey" . "bkey")
                                    :cols '((1 . 1)))))
     (should (equal (datagrid-pull out 1) [10 20 9]))))
@@ -2719,12 +2496,12 @@
 
 
 (ert-deftest datagrid-test-coalesce-merges-and-drops ()
-  (let* ((dg (datagrid-test-mk
-              (datagrid-column-make :heading "id"      :data [1 2 3 4])
-              (datagrid-column-make :heading "email"   :data ["a" nil "c" ""])
-              (datagrid-column-make :heading "email_2" :data ["A" "b" "" "d"])
-              (datagrid-column-make :heading "phone"   :data [nil "p2" nil nil])
-              (datagrid-column-make :heading "phone_2" :data ["q1" nil "q3" nil])))
+  (let* ((dg (datagrid-from-vectors
+              ["id" 1 2 3 4]
+              ["email" "a" nil "c" ""]
+              ["email_2" "A" "b" "" "d"]
+              ["phone" nil "p2" nil nil]
+              ["phone_2" "q1" nil "q3" nil]))
          (out (datagrid-coalesce dg
                                  '("email" "email_2")
                                  '("phone" "phone_2"))))
@@ -2907,9 +2684,7 @@
                                          :headings-to "x" :values-to "x"))
     (should-error (datagrid-pivot-longer dg '("fte") :values-to 'v))
     (should-error (datagrid-pivot-longer
-                   (datagrid-test-mk (datagrid-column-make :data [1 2])
-                                     (datagrid-column-make :heading "k"
-                                                           :data [3 4]))
+                   (datagrid-from-vectors [nil 1 2] ["k" 3 4])
                    '(0)))))
 
 (ert-deftest datagrid-test-pivot-longer-does-not-mutate-source ()
@@ -2923,10 +2698,10 @@
 ;;;; datagrid-group-modify
 
 (ert-deftest datagrid-test-group-modify-one-row-per-group ()
-  (let* ((dg (datagrid-test-mk
-              (datagrid-column-make :heading "g"   :data ["a" "b" "a" "b" "a"])
-              (datagrid-column-make :heading "v"   :data [1 10 2 20 3])
-              (datagrid-column-make :heading "tag" :data ["x" "y" "x" "y" "x"])))
+  (let* ((dg (datagrid-from-vectors
+              ["g" "a" "b" "a" "b" "a"]
+              ["v" 1 10 2 20 3]
+              ["tag" "x" "y" "x" "y" "x"]))
          (out (datagrid-group-modify
                dg
                (lambda (sub)
@@ -2941,9 +2716,7 @@
     (should (equal (datagrid-pull out "sum") [6 30]))))
 
 (ert-deftest datagrid-test-group-modify-multi-row-per-group ()
-  (let* ((dg (datagrid-test-mk
-              (datagrid-column-make :heading "g" :data ["a" "b" "a" "b"])
-              (datagrid-column-make :heading "v" :data [1 10 2 20])))
+  (let* ((dg (datagrid-from-vectors ["g" "a" "b" "a" "b"] ["v" 1 10 2 20]))
          (out (datagrid-group-modify
                dg
                (lambda (sub)
@@ -2959,17 +2732,13 @@
     (should (equal (datagrid-pull out "v") [1 2 10 20]))))
 
 (ert-deftest datagrid-test-group-modify-empty-input ()
-  (let* ((dg (datagrid-test-mk
-              (datagrid-column-make :heading "g" :data [])
-              (datagrid-column-make :heading "v" :data [])))
+  (let* ((dg (datagrid-from-vectors ["g"] ["v"]))
          (out (datagrid-group-modify dg #'identity "g")))
     (should (datagridp out))
     (should (zerop (datagrid--ncols out)))))
 
 (ert-deftest datagrid-test-group-modify-schema-mismatch ()
-  (let ((dg (datagrid-test-mk
-             (datagrid-column-make :heading "g" :data ["a" "b"])
-             (datagrid-column-make :heading "v" :data [1 2]))))
+  (let ((dg (datagrid-from-vectors ["g" "a" "b"] ["v" 1 2])))
     (should-error
      (datagrid-group-modify
       dg
@@ -2985,9 +2754,7 @@
 
 (ert-deftest datagrid-test-group-modify-first-result-not-datagrid ()
   ;; The first group's result must be validated too, not just the rest.
-  (let* ((dg (datagrid-test-mk
-              (datagrid-column-make :heading "g" :data ["a" "b"])
-              (datagrid-column-make :heading "v" :data [1 2])))
+  (let* ((dg (datagrid-from-vectors ["g" "a" "b"] ["v" 1 2]))
          (err (should-error
                (datagrid-group-modify
                 dg

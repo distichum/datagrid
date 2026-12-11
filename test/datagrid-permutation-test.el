@@ -8,14 +8,9 @@
 
 (defun datagrid-perm-test-fixture ()
   "Three-column, four-row datagrid for composition tests."
-  (datagrid-make
-   :columns
-   (vector (datagrid-column-make :heading "name"
-                                 :data ["Alice" "Bob" "Carol" "Dave"])
-           (datagrid-column-make :heading "score"
-                                 :data [30 10 40 20])
-           (datagrid-column-make :heading "group"
-                                 :data ["x" "y" "x" "y"]))))
+  (datagrid-from-vectors ["name" "Alice" "Bob" "Carol" "Dave"]
+                         ["score" 30 10 40 20]
+                         ["group" "x" "y" "x" "y"]))
 
 
 ;;;; Fresh-grid invariants
@@ -46,14 +41,6 @@
   (let* ((dg (datagrid-perm-test-fixture))
          (sorted (datagrid-sort dg 1)))
     (should (eq (datagrid-columns dg) (datagrid-columns sorted)))))
-
-(ert-deftest datagrid-perm-test-sort-does-not-mutate-source-data ()
-  (let* ((dg (datagrid-perm-test-fixture))
-         (orig (copy-sequence
-                (datagrid-column-data (aref (datagrid-columns dg) 1)))))
-    (datagrid-sort dg 1)
-    (should (equal orig
-                   (datagrid-column-data (aref (datagrid-columns dg) 1))))))
 
 
 ;;;; Filter

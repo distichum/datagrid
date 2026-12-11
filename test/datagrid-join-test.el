@@ -12,9 +12,6 @@
 
 ;;;; Fixtures
 
-(defun datagrid-join-test-mk (&rest cols)
-  (datagrid-make :columns (vconcat cols)))
-
 (defsubst datagrid-join-test-col (dg n)
   (aref (datagrid-columns dg) n))
 
@@ -23,16 +20,13 @@
 
 (defun datagrid-join-test-dg1 ()
   "Three-row datagrid with id, val."
-  (datagrid-join-test-mk
-   (datagrid-column-make :heading "id"  :data ["a" "b" "c"])
-   (datagrid-column-make :heading "val" :data [1 2 3])))
+  (datagrid-from-vectors ["id" "a" "b" "c"] ["val" 1 2 3]))
 
 (defun datagrid-join-test-dg2 ()
   "Three-row datagrid with id, label, score (id overlaps dg1 except for \"c\")."
-  (datagrid-join-test-mk
-   (datagrid-column-make :heading "id"    :data ["b" "a" "d"])
-   (datagrid-column-make :heading "label" :data ["bee" "ay" "dee"])
-   (datagrid-column-make :heading "score" :data [20 10 40])))
+  (datagrid-from-vectors ["id" "b" "a" "d"]
+                         ["label" "bee" "ay" "dee"]
+                         ["score" 20 10 40]))
 
 
 ;;;; datagrid-left-join
@@ -52,12 +46,8 @@
     (should (equal (datagrid-pull r 2) ["ay" "bee" nil]))))
 
 (ert-deftest datagrid-join-test-left-on-cons ()
-  (let* ((dg1 (datagrid-join-test-mk
-               (datagrid-column-make :heading "k1" :data ["a" "b"])
-               (datagrid-column-make :heading "v"  :data [1 2])))
-         (dg2 (datagrid-join-test-mk
-               (datagrid-column-make :heading "k2" :data ["b" "a"])
-               (datagrid-column-make :heading "w"  :data [20 10])))
+  (let* ((dg1 (datagrid-from-vectors ["k1" "a" "b"] ["v" 1 2]))
+         (dg2 (datagrid-from-vectors ["k2" "b" "a"] ["w" 20 10]))
          (r (datagrid-left-join dg1 dg2 :on '("k1" . "k2"))))
     (should (equal (datagrid-pull r 2) [10 20]))))
 
@@ -68,40 +58,26 @@
     (should (equal (datagrid-column-heading (datagrid-join-test-col r 2)) "score"))))
 
 (ert-deftest datagrid-join-test-left-heading-collision ()
-  (let* ((dg1 (datagrid-join-test-mk
-               (datagrid-column-make :heading "id"  :data ["a"])
-               (datagrid-column-make :heading "val" :data [1])))
-         (dg2 (datagrid-join-test-mk
-               (datagrid-column-make :heading "id"  :data ["a"])
-               (datagrid-column-make :heading "val" :data [99])))
+  (let* ((dg1 (datagrid-from-vectors ["id" "a"] ["val" 1]))
+         (dg2 (datagrid-from-vectors ["id" "a"] ["val" 99]))
          (r (datagrid-left-join dg1 dg2 :on "id")))
     (should (equal (datagrid-column-heading (datagrid-join-test-col r 2)) "val_2"))))
 
 (ert-deftest datagrid-join-test-left-suffix-custom ()
-  (let* ((dg1 (datagrid-join-test-mk
-               (datagrid-column-make :heading "id"  :data ["a"])
-               (datagrid-column-make :heading "val" :data [1])))
-         (dg2 (datagrid-join-test-mk
-               (datagrid-column-make :heading "id"  :data ["a"])
-               (datagrid-column-make :heading "val" :data [99])))
+  (let* ((dg1 (datagrid-from-vectors ["id" "a"] ["val" 1]))
+         (dg2 (datagrid-from-vectors ["id" "a"] ["val" 99]))
          (r (datagrid-left-join dg1 dg2 :on "id" :suffix ".y")))
     (should (equal (datagrid-column-heading (datagrid-join-test-col r 2)) "val.y"))))
 
 (ert-deftest datagrid-join-test-left-empty-key-no-match ()
-  (let* ((dg1 (datagrid-join-test-mk
-               (datagrid-column-make :heading "id" :data ["a" "" nil])))
-         (dg2 (datagrid-join-test-mk
-               (datagrid-column-make :heading "id" :data ["a" "" nil])
-               (datagrid-column-make :heading "v"  :data [1 2 3])))
+  (let* ((dg1 (datagrid-from-vectors ["id" "a" "" nil]))
+         (dg2 (datagrid-from-vectors ["id" "a" "" nil] ["v" 1 2 3]))
          (r (datagrid-left-join dg1 dg2 :on 0)))
     (should (equal (datagrid-pull r 1) [1 nil nil]))))
 
 (ert-deftest datagrid-join-test-left-first-duplicate-wins ()
-  (let* ((dg1 (datagrid-join-test-mk
-               (datagrid-column-make :heading "id" :data ["a"])))
-         (dg2 (datagrid-join-test-mk
-               (datagrid-column-make :heading "id" :data ["a" "a"])
-               (datagrid-column-make :heading "v"  :data [1 2])))
+  (let* ((dg1 (datagrid-from-vectors ["id" "a"]))
+         (dg2 (datagrid-from-vectors ["id" "a" "a"] ["v" 1 2]))
          (r (datagrid-left-join dg1 dg2 :on 0)))
     (should (equal (datagrid-pull r 1) [1]))))
 
@@ -117,12 +93,8 @@
     (should (equal (datagrid-pull r 3) [10 20]))))
 
 (ert-deftest datagrid-join-test-inner-no-matches ()
-  (let* ((dg1 (datagrid-join-test-mk
-               (datagrid-column-make :heading "id" :data ["x" "y"])
-               (datagrid-column-make :heading "v"  :data [1 2])))
-         (dg2 (datagrid-join-test-mk
-               (datagrid-column-make :heading "id" :data ["a"])
-               (datagrid-column-make :heading "w"  :data [9])))
+  (let* ((dg1 (datagrid-from-vectors ["id" "x" "y"] ["v" 1 2]))
+         (dg2 (datagrid-from-vectors ["id" "a"] ["w" 9]))
          (r (datagrid-inner-join dg1 dg2 :on 0)))
     (should (= (length (datagrid-pull r 0)) 0))))
 
@@ -138,24 +110,16 @@
     (should (equal (datagrid-pull r 3) [10 20 nil 40]))))
 
 (ert-deftest datagrid-join-test-full-no-extras-equals-left ()
-  (let* ((dg1 (datagrid-join-test-mk
-               (datagrid-column-make :heading "id" :data ["a" "b"])
-               (datagrid-column-make :heading "v"  :data [1 2])))
-         (dg2 (datagrid-join-test-mk
-               (datagrid-column-make :heading "id" :data ["a" "b"])
-               (datagrid-column-make :heading "w"  :data [10 20])))
+  (let* ((dg1 (datagrid-from-vectors ["id" "a" "b"] ["v" 1 2]))
+         (dg2 (datagrid-from-vectors ["id" "a" "b"] ["w" 10 20]))
          (left (datagrid-left-join dg1 dg2 :on 0))
          (full (datagrid-full-join dg1 dg2 :on 0)))
     (should (equal (datagrid-pull full 0) (datagrid-pull left 0)))
     (should (equal (datagrid-pull full 2) (datagrid-pull left 2)))))
 
 (ert-deftest datagrid-join-test-full-skips-empty-dg2-keys ()
-  (let* ((dg1 (datagrid-join-test-mk
-               (datagrid-column-make :heading "id" :data ["a"])
-               (datagrid-column-make :heading "v"  :data [1])))
-         (dg2 (datagrid-join-test-mk
-               (datagrid-column-make :heading "id" :data ["a" "" nil])
-               (datagrid-column-make :heading "w"  :data [10 20 30])))
+  (let* ((dg1 (datagrid-from-vectors ["id" "a"] ["v" 1]))
+         (dg2 (datagrid-from-vectors ["id" "a" "" nil] ["w" 10 20 30]))
          (r (datagrid-full-join dg1 dg2 :on 0)))
     (should (= (length (datagrid-pull r 0)) 1))))
 
@@ -169,11 +133,8 @@
     (should (equal (datagrid-pull r 1) [3]))))
 
 (ert-deftest datagrid-join-test-anti-keeps-empty-keys ()
-  (let* ((dg1 (datagrid-join-test-mk
-               (datagrid-column-make :heading "id" :data ["a" "" nil])
-               (datagrid-column-make :heading "v"  :data [1 2 3])))
-         (dg2 (datagrid-join-test-mk
-               (datagrid-column-make :heading "id" :data ["a"])))
+  (let* ((dg1 (datagrid-from-vectors ["id" "a" "" nil] ["v" 1 2 3]))
+         (dg2 (datagrid-from-vectors ["id" "a"]))
          (r (datagrid-anti-join dg1 dg2 :on 0)))
     (should (equal (datagrid-pull r 0) ["" nil]))))
 
@@ -188,11 +149,8 @@
     (should (= (datagrid-join-test-ncols r) 2))))
 
 (ert-deftest datagrid-join-test-semi-drops-empty-keys ()
-  (let* ((dg1 (datagrid-join-test-mk
-               (datagrid-column-make :heading "id" :data ["a" "" nil])
-               (datagrid-column-make :heading "v"  :data [1 2 3])))
-         (dg2 (datagrid-join-test-mk
-               (datagrid-column-make :heading "id" :data ["a"])))
+  (let* ((dg1 (datagrid-from-vectors ["id" "a" "" nil] ["v" 1 2 3]))
+         (dg2 (datagrid-from-vectors ["id" "a"]))
          (r (datagrid-semi-join dg1 dg2 :on 0)))
     (should (equal (datagrid-pull r 0) ["a"]))))
 
@@ -212,12 +170,8 @@
 
 (ert-deftest datagrid-join-test-type-strict-equal ()
   "Strings and numbers with same printed form do not match."
-  (let* ((dg1 (datagrid-join-test-mk
-               (datagrid-column-make :heading "id" :data ["1" "2"])
-               (datagrid-column-make :heading "v"  :data [1 2])))
-         (dg2 (datagrid-join-test-mk
-               (datagrid-column-make :heading "id" :data [1 2])
-               (datagrid-column-make :heading "w"  :data [10 20])))
+  (let* ((dg1 (datagrid-from-vectors ["id" "1" "2"] ["v" 1 2]))
+         (dg2 (datagrid-from-vectors ["id" 1 2] ["w" 10 20]))
          (r (datagrid-left-join dg1 dg2 :on '(0 . 0))))
     (should (equal (datagrid-pull r 2) [nil nil]))))
 
