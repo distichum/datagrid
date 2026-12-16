@@ -10,7 +10,7 @@ Datagrid follows the grammar of the R package [[https://dplyr.tidyverse.org/][dp
 
 * Installation
 ** Manually
-Add the datagrid directory to your load-path and require datagrid. This also loads datagrid-verbs.el, datagrid-stats.el, and datagrid-join.el. Datagrid requires Emacs 28.1 or later.
+Add the datagrid directory to your load-path and require datagrid. This also loads datagrid-io.el, datagrid-verbs.el, datagrid-stats.el, and datagrid-join.el. Datagrid requires Emacs 28.1 or later.
 
 #+begin_src emacs-lisp
 (add-to-list 'load-path "path/to/datagrid/")
