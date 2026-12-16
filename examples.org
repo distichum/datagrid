@@ -247,32 +247,30 @@ turned into a string.
 =datagrid-from-ods-file= reads one sheet of a LibreOffice Calc
 spreadsheet, and takes the same arguments as
 =datagrid-from-xlsx-file=. The block reads the spreadsheet the tests
-use, whose second tab is =Members=. =Eve='s cell holds two lines,
-joined with a newline, which would break an Org table, so the block
-turns it into a slash first.
+use, whose second tab is =Members=.
 
 #+begin_src emacs-lisp
   (datagrid-to-org-table
-   (datagrid-column-coerce
-    (datagrid-from-ods-file "test/datagrid-test.ods" t "Members")
-    `(("name" . ,(lambda (s) (and s (string-replace "\n" " / " s)))))))
+   (datagrid-from-ods-file "test/datagrid-test.ods" t "Members"))
 #+end_src
 
 #+RESULTS:
-| name        | visits |              joined | member |    2026 |
-|-------------+--------+---------------------+--------+---------|
-| Ann         |     34 |          2024-03-01 | t      | #DIV/0! |
-|             |    2.5 | 2024-03-01 13:30:00 |        |      ok |
-|             |        |                     |        |         |
-| Cy   & Di   |    0.5 |            18:00:00 |        |     3.5 |
-| Eve / Smith |      7 |          1900-02-28 |        |         |
-| z           |      z |                     |        |         |
-| z           |      z |                     |        |         |
+| name      | visits |              joined | member |    2026 |
+|-----------+--------+---------------------+--------+---------|
+| Ann       |     34 |          2024-03-01 | t      | #DIV/0! |
+|           |    2.5 | 2024-03-01 13:30:00 |        |      ok |
+|           |        |                     |        |         |
+| Cy   & Di |    0.5 |            18:00:00 |        |     3.5 |
+| Eve Smith |      7 |          1900-02-28 |        |         |
+| z         |      z |                     |        |         |
+| z         |      z |                     |        |         |
 
 Types are kept, as in a workbook. The 50% in =visits= is read as
-0.5, and the $3.50 in =2026= as 3.5. =Ann='s comment is left out. The
-last two rows were stored as one row repeated twice, and come back as
-two rows.
+0.5, and the $3.50 in =2026= as 3.5. =Eve='s cell holds two lines,
+read as ="Eve\nSmith"=. An Org cell cannot hold a line break, so
+=datagrid-to-org-table= shows it as a space. =Ann='s comment is left
+out. The last two rows were stored as one row repeated twice, and come
+back as two rows.
 
 ** datagrid-column-decode
 =datagrid-column-decode (datagrid col &optional default missing)=

@@ -852,10 +852,10 @@ Skip the test when neither csv-mode nor pcsv is installed."
     (should (equal (datagrid-to-org-table dg)
                    '(("a") hline ("") (1))))))
 
-(ert-deftest datagrid-test-to-org-table-escapes-vertical-bar ()
-  (let ((dg (datagrid-from-vectors ["a|b" "c|d"])))
+(ert-deftest datagrid-test-to-org-table-escapes-bar-and-line-break ()
+  (let ((dg (datagrid-from-vectors ["a|b" "c|d" "e\nf\r\ng\rh"])))
     (should (equal (datagrid-to-org-table dg)
-                   '(("a\\vert{}b") hline ("c\\vert{}d"))))))
+                   '(("a\\vert{}b") hline ("c\\vert{}d") ("e f g h"))))))
 
 (ert-deftest datagrid-test-to-org-table-no-rows ()
   (let ((dg (datagrid-from-vectors ["a"])))

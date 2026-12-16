@@ -335,7 +335,7 @@ The following functions return an opinionated list of statistical measures for e
   - =:format=: writes every number, integers included, with a format string such as ="%.2f"= or a function of one argument. Strings and nil are not changed. To format only some columns, give an alist =((COLS . FMT) ...)=, where COLS is a column or a list of columns, as in =datagrid-column-coerce=. Giving both =:digits= and =:format= is an error.
   - =:footer=: adds a totals row below a horizontal rule. The row is computed for the table only, and the datagrid is not changed. A string such as ="Total"= sums every column that holds only numbers, skipping nil, and puts the string in the first column that is not summed. A plist =(:label LABEL :fn FN :cols COLS)= picks the function and the columns. =:format= and =:digits= apply to the footer as they do to the data.
 
-  Nil values become empty cells, and a =|= inside a string becomes the Org entity =\vert{}= so it cannot split a cell.
+  Nil values become empty cells, and a =|= inside a string becomes the Org entity =\vert{}= so it cannot split a cell. Each line break inside a string becomes a space, as Org cells cannot hold one.
   #+begin_src emacs-lisp
     (datagrid-to-org-table datagrid-example :hline nil :digits 2)
     (datagrid-to-org-table datagrid-example
@@ -406,6 +406,7 @@ These functions still work but are obsolete since version 1.1. Byte-compiling co
 - New: =datagrid-from-fixed-width-file= reads a fixed-width data file. A spec of =(HEADING START END)= entries, with positions counted from 1, names the fields to read and where they are.
 - New: =datagrid-from-tsv-file= reads a tab separated file with either CSV parser.
 - New: =datagrid-from-xlsx-file= reads a sheet of an Excel workbook, keeping numbers as numbers and turning dates into strings such as ="2024-03-01"=. It needs the unzip program and Emacs built with libxml2.
+- =datagrid-to-org-table= turns each line break inside a string into a space. Before, the line break ended the row and broke the table.
 - New: =datagrid-from-ods-file= reads a sheet of a LibreOffice Calc spreadsheet in the same way. It also needs the unzip program and Emacs built with libxml2.
 - New: =datagrid-from-org-table= creates a datagrid from an Org table passed to a code block. It drops horizontal rules and turns numeric headings into strings, so a column headed =40= is found with ="40"=.
 - New: =datagrid-from-vectors= takes =:extend-uneven t= before the vectors, which pads shorter columns as in =datagrid-from-alist=. Without it, columns of different lengths signal an error, as before.

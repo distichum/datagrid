@@ -1136,12 +1136,15 @@ vtable. This requires the vtable library from Emacs 29.1 or later."
   "Return VALUE prepared for an Org table cell.
 Nil becomes an empty string. When DIGITS is non-nil, a finite float
 is rounded to DIGITS decimal places. A vertical bar in a string would
-split the cell, so it is replaced by the Org entity \\vert{}. Other
+split the cell, so it is replaced by the Org entity \\vert{}. A line
+break would end the row, so each one is replaced by a space. Other
 values are returned unchanged."
   (cond ((null value) "")
         ((and digits (floatp value) (< (abs value) 1.0e+INF))
          (string-to-number (format (format "%%.%df" digits) value)))
-        ((stringp value) (string-replace "|" "\\vert{}" value))
+        ((stringp value) (replace-regexp-in-string
+                          "\r?\n\\|\r" " "
+                          (string-replace "|" "\\vert{}" value) t t))
         (t value)))
 
 (defun datagrid--org-format-number (value fmt)
@@ -1265,7 +1268,8 @@ to the data cells in the same column. HLINE does not affect the rule
 above the footer.
 
 Nil values become empty cells. Vertical bars in strings become the Org
-entity \\vert{} so they do not split a cell. This includes strings
+entity \\vert{} so they do not split a cell, and each line break
+becomes a space so it does not end the row. This includes strings
 returned by a FORMAT function.
 
 Examples:
