@@ -646,8 +646,21 @@ padded with nil. A row with more fields signals an error that names
 the row."
   (datagrid--from-delimited-file file-path headings parser ?\t))
 
-(defun datagrid--xlsx-part (file-path part)
-  "Return the parsed XML of PART in the xlsx archive at FILE-PATH.
+(defun datagrid--zip-file (file-path format)
+  "Return FILE-PATH expanded, after checking that it can be read.
+FORMAT, such as \"xlsx\", names the kind of file in error messages."
+  (unless (libxml-available-p)
+    (error "Reading %s files needs Emacs built with libxml2" format))
+  (unless (executable-find "unzip")
+    (error "Reading %s files needs the unzip program" format))
+  (setq file-path (expand-file-name file-path))
+  (unless (file-exists-p file-path)
+    (signal 'file-missing
+            (list "Opening input file" "No such file or directory" file-path)))
+  file-path)
+
+(defun datagrid--zip-part (file-path part)
+  "Return the parsed XML of PART in the zip archive at FILE-PATH.
 Return nil if the archive has no PART."
   (with-temp-buffer
     (let ((coding-system-for-read 'utf-8))
@@ -663,7 +676,7 @@ WORKBOOK is the parsed xl/workbook.xml. SHEET is as in
                     (cl-find sheet sheets :test #'equal
                              :key (lambda (s) (dom-attr s 'name)))
                   (and (natnump (or sheet 0)) (nth (or sheet 0) sheets))))
-         (rels (datagrid--xlsx-part file-path "xl/_rels/workbook.xml.rels"))
+         (rels (datagrid--zip-part file-path "xl/_rels/workbook.xml.rels"))
          (target (and entry
                       (dom-attr (cl-find (dom-attr entry 'id)
                                          (dom-by-tag rels 'Relationship)
@@ -761,26 +774,19 @@ is turned into a string, as in `datagrid-from-org-table'.
 
 The file must be in the xlsx format. Older xls files are not read.
 This runs the unzip program and needs Emacs built with libxml2."
-  (unless (libxml-available-p)
-    (error "Reading xlsx files needs Emacs built with libxml2"))
-  (unless (executable-find "unzip")
-    (error "Reading xlsx files needs the unzip program"))
-  (setq file-path (expand-file-name file-path))
-  (unless (file-exists-p file-path)
-    (signal 'file-missing
-            (list "Opening input file" "No such file or directory" file-path)))
-  (let* ((workbook (or (datagrid--xlsx-part file-path "xl/workbook.xml")
+  (setq file-path (datagrid--zip-file file-path "xlsx"))
+  (let* ((workbook (or (datagrid--zip-part file-path "xl/workbook.xml")
                        (error "%s is not an xlsx workbook" file-path)))
          (date1904 (member (dom-attr (car (dom-by-tag workbook 'workbookPr))
                                      'date1904)
                            '("1" "true")))
          (strings (vconcat (mapcar #'datagrid--xlsx-text
-                                   (dom-by-tag (datagrid--xlsx-part
+                                   (dom-by-tag (datagrid--zip-part
                                                 file-path "xl/sharedStrings.xml")
                                                'si))))
          (dates (datagrid--xlsx-date-styles
-                 (datagrid--xlsx-part file-path "xl/styles.xml")))
-         (rows (dom-by-tag (datagrid--xlsx-part
+                 (datagrid--zip-part file-path "xl/styles.xml")))
+         (rows (dom-by-tag (datagrid--zip-part
                             file-path (datagrid--xlsx-sheet-path
                                        file-path workbook sheet))
                            'row))
@@ -800,8 +806,14 @@ This runs the unzip program and needs Emacs built with libxml2."
                                          (1+ col)))
                           when (or (dom-by-tag c 'v) (dom-by-tag c 'is))
                           collect (list r col (datagrid--xlsx-value
-                                               c strings dates date1904))))))
-         (nrows (apply #'max 0 (mapcar (lambda (x) (1+ (nth 0 x))) cells)))
+                                               c strings dates date1904)))))))
+    (datagrid--from-cells cells headings)))
+
+(defun datagrid--from-cells (cells headings)
+  "Return a datagrid from CELLS, a list of (ROW COL VALUE).
+ROW and COL count from 0, and a cell not in CELLS is nil. HEADINGS is
+as in `datagrid--from-rows'. A numeric heading is turned into a string."
+  (let* ((nrows (apply #'max 0 (mapcar (lambda (x) (1+ (nth 0 x))) cells)))
          (width (apply #'max 0 (mapcar (lambda (x) (1+ (nth 1 x))) cells)))
          (grid (vconcat (cl-loop repeat nrows
                                  collect (make-vector width nil)))))
@@ -814,6 +826,111 @@ This runs the unzip program and needs Emacs built with libxml2."
                do (aset (aref grid 0) j (number-to-string h))))
     (datagrid--from-rows (cl-loop for row across grid collect (append row nil))
                          headings)))
+
+(defun datagrid--ods-date (value)
+  "Return VALUE, an OpenDocument date or time, as a string.
+VALUE is a date such as \"2024-03-01\", a date and time such as
+\"2024-03-01T13:30:00\", or a time such as \"PT13H30M00S\". The
+string is such as \"2024-03-01\", \"2024-03-01 13:30:00\", or
+\"13:30:00\", with seconds rounded. A time keeps hours past 23, as in
+\"36:00:00\"."
+  (if (not (string-match (concat "\\(?:\\`\\([0-9-]+\\)T\\|\\`PT\\)"
+                                 "\\([0-9]+\\)[:H]\\([0-9]+\\)[:M]\\([0-9.]+\\)S?\\'")
+                         value))
+      value
+    (let ((date (match-string 1 value))
+          (secs (round (+ (* 3600 (string-to-number (match-string 2 value)))
+                          (* 60 (string-to-number (match-string 3 value)))
+                          (string-to-number (match-string 4 value))))))
+      (if date
+          (format-time-string
+           "%F %T" (time-add (date-to-time (concat date "T00:00:00Z")) secs) t)
+        (format "%02d:%02d:%02d" (/ secs 3600) (% (/ secs 60) 60) (% secs 60))))))
+
+(defun datagrid--ods-text (node)
+  "Return the text of NODE, a paragraph of an OpenDocument file."
+  (mapconcat (lambda (n)
+               (cond ((stringp n) n)
+                     ((eq (dom-tag n) 's)
+                      (make-string (string-to-number (or (dom-attr n 'c) "1"))
+                                   ?\s))
+                     ((eq (dom-tag n) 'tab) "\t")
+                     ((eq (dom-tag n) 'line-break) "\n")
+                     ((eq (dom-tag n) 'annotation) "")
+                     (t (datagrid--ods-text n))))
+             (dom-children node) ""))
+
+(defun datagrid--ods-value (cell)
+  "Return the value of CELL, a cell of an OpenDocument spreadsheet."
+  ;; An error cell says it is a string, or in older files a number,
+  ;; and only LibreOffice's own value-type attribute says "error".
+  (pcase (if (member '(value-type . "error") (dom-attributes cell))
+             "error"
+           (dom-attr cell 'value-type))
+    ((or "float" "percentage" "currency")
+     (string-to-number (dom-attr cell 'value)))
+    ("boolean" (equal (dom-attr cell 'boolean-value) "true"))
+    ("date" (datagrid--ods-date (dom-attr cell 'date-value)))
+    ("time" (datagrid--ods-date (dom-attr cell 'time-value)))
+    (_ (when-let* ((paragraphs (cl-remove 'p (dom-non-text-children cell)
+                                          :key #'dom-tag :test-not #'eq)))
+         (mapconcat #'datagrid--ods-text paragraphs "\n")))))
+
+(defun datagrid-from-ods-file (file-path &optional headings sheet)
+  "Return a datagrid from a sheet of the OpenDocument spreadsheet at FILE-PATH.
+If HEADINGS is nil, then there is not a headings row. If t, then
+there is. The default is nil.
+
+SHEET is the sheet's name, or its zero-based position among the
+sheet tabs. The default is the first sheet.
+
+A cell holds the value last saved, so formulas are not recalculated.
+A value is a number, a string, t or nil for TRUE or FALSE, or the
+text of an error, such as \"#DIV/0!\". Percentages and currency
+amounts are numbers, so 50% is 0.5. A date or time gives a string
+such as \"2024-03-01\", \"2024-03-01 13:30:00\", or \"13:30:00\". The
+lines of a cell's text are joined with newlines, and comments are
+left out. An empty cell gives nil. Empty rows and columns inside the
+data give nil. A numeric heading is turned into a string, as in
+`datagrid-from-org-table'.
+
+The file must be in the ods format, which LibreOffice Calc saves by
+default. Flat fods files are not read. This runs the unzip program
+and needs Emacs built with libxml2."
+  (setq file-path (datagrid--zip-file file-path "ods"))
+  (let* ((tables (dom-by-tag
+                  (or (car (dom-by-tag (datagrid--zip-part file-path
+                                                           "content.xml")
+                                       'spreadsheet))
+                      (error "%s is not an ods spreadsheet" file-path))
+                  'table))
+         (table (if (stringp sheet)
+                    (cl-find sheet tables :test #'equal
+                             :key (lambda (s) (dom-attr s 'name)))
+                  (and (natnump (or sheet 0)) (nth (or sheet 0) tables))))
+         (r 0)
+         cells)
+    (unless table
+      (error "No sheet %S. Sheets are %S" sheet
+             (mapcar (lambda (s) (dom-attr s 'name)) tables)))
+    ;; A run of identical rows or cells is written once with a count.
+    ;; Empty runs, such as the million rows that often end a sheet,
+    ;; only move the position.
+    (dolist (row (dom-by-tag table 'table-row))
+      (let ((nrows (string-to-number
+                    (or (dom-attr row 'number-rows-repeated) "1")))
+            (col 0))
+        (dolist (cell (dom-non-text-children row))
+          (let ((ncols (string-to-number
+                        (or (dom-attr cell 'number-columns-repeated) "1"))))
+            (when (or (dom-attr cell 'value-type) (assq 'p (dom-children cell)))
+              (let ((value (datagrid--ods-value cell)))
+                (dotimes (i nrows)
+                  (dotimes (j ncols)
+                    (push (list (+ r i) (+ col j) value) cells)))))
+            (cl-incf col ncols)))
+        (cl-incf r nrows)))
+    (datagrid--from-cells cells headings)))
 
 (defun datagrid-from-org-table (table &optional headings)
   "Return a datagrid from TABLE, an Org table as a list of rows.

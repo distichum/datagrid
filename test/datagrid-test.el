@@ -538,6 +538,67 @@ Skip the test when neither csv-mode nor pcsv is installed."
   (should (equal (datagrid--xlsx-date 43890.25 t) "2024-03-01 06:00:00")))
 
 
+;;;; datagrid-from-ods-file
+
+;; datagrid-test.ods was saved by LibreOffice Calc, and then its two
+;; identical "z" rows were joined into one repeated row, as other
+;; programs write them. "Notes", the first tab, holds one merged
+;; cell, AA1:AB1. "Members" holds every kind of cell value, a comment,
+;; a missing cell and row, and a styled column past the data, and
+;; ends in a run of a million empty rows.
+
+(defconst datagrid-test-ods
+  (expand-file-name "datagrid-test.ods"
+                    (file-name-directory (or load-file-name buffer-file-name)))
+  "The spreadsheet the ods tests read.")
+
+(ert-deftest datagrid-test-from-ods-file-values ()
+  (skip-unless (and (libxml-available-p) (executable-find "unzip")))
+  (should (equal (datagrid-to-alist
+                  (datagrid-from-ods-file datagrid-test-ods t "Members") t)
+                 '(("name" "Ann" nil nil "Cy   & Di" "Eve\nSmith" "z" "z")
+                   ("visits" 34 2.5 nil 0.5 7 "z" "z")
+                   ("joined" "2024-03-01" "2024-03-01 13:30:00" nil
+                    "18:00:00" "1900-02-28" nil nil)
+                   ("member" t nil nil nil nil nil nil)
+                   ("2026" "#DIV/0!" "ok" nil 3.5 nil nil nil)))))
+
+(ert-deftest datagrid-test-from-ods-file-sheet-by-position ()
+  (skip-unless (and (libxml-available-p) (executable-find "unzip")))
+  (let ((dg (datagrid-from-ods-file datagrid-test-ods)))
+    (should (equal (datagrid-dimensions dg) '(27 . 1)))
+    (should (equal (datagrid-pull dg 26) ["far"])))
+  (should (equal (datagrid-dimensions
+                  (datagrid-from-ods-file datagrid-test-ods nil 1))
+                 '(5 . 8))))
+
+(ert-deftest datagrid-test-from-ods-file-errors ()
+  (skip-unless (and (libxml-available-p) (executable-find "unzip")))
+  (dolist (sheet '("Nope" 2 -1 nope))
+    (should (string-match-p "Sheets are (\"Notes\" \"Members\")"
+                            (error-message-string
+                             (should-error (datagrid-from-ods-file
+                                            datagrid-test-ods t sheet))))))
+  (should-error (datagrid-from-ods-file "no-such-file.ods")
+                :type 'file-missing)
+  (should (string-match-p "is not an ods spreadsheet"
+                          (error-message-string
+                           (should-error (datagrid-from-ods-file
+                                          datagrid-test-xlsx)))))
+  (datagrid-test-with-csv-file f "a,b\n"
+    (should-error (datagrid-from-ods-file f))))
+
+(ert-deftest datagrid-test-ods-date ()
+  (should (equal (datagrid--ods-date "2024-03-01") "2024-03-01"))
+  (should (equal (datagrid--ods-date "PT36H00M00S") "36:00:00"))
+  ;; Seconds are rounded, and rounding can reach the next day.
+  (should (equal (datagrid--ods-date "2024-03-01T13:29:59.9999")
+                 "2024-03-01 13:30:00"))
+  (should (equal (datagrid--ods-date "2024-12-31T23:59:59.6")
+                 "2025-01-01 00:00:00"))
+  (should (equal (datagrid--ods-date "PT00H00M01.4S") "00:00:01")))
+
+
 ;;;; datagrid-from-org-table
 
 (ert-deftest datagrid-test-from-org-table-with-headings ()
