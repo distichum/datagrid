@@ -19,6 +19,8 @@ Add the datagrid directory to your load-path and require datagrid. This also loa
 
 Reading CSV and TSV files needs one more package. =datagrid-from-csv-buffer= and the default parser of =datagrid-from-csv-file= and =datagrid-from-tsv-file= use csv-mode. The pcsv parser of the two file functions uses pcsv. csv-mode is on GNU ELPA and pcsv is on MELPA. Each is loaded only when it is used.
 
+Reading Excel files with =datagrid-from-xlsx-file= needs no package, but it runs the =unzip= program and needs Emacs built with libxml2. Most Linux systems and Emacs builds have both.
+
 * What is a datagrid
 A datagrid is a table of data in which every column has the same number of elements. It is a =cl-defstruct= with three slots:
 
@@ -141,6 +143,16 @@ A fourth argument, =extend-uneven=, is still accepted but is obsolete and ignore
 #+begin_src emacs-lisp
   (datagrid-from-tsv-file "data.tsv" t)
   (datagrid-from-tsv-file "data.tsv" t 'pcsv)
+#+end_src
+
+** From an Excel file
+=datagrid-from-xlsx-file (file-path &optional headings sheet)=: Create a datagrid from one sheet of an Excel workbook in the xlsx format. Older xls files are not read. If headings is non-nil, then the first row will be considered headings. SHEET is the sheet's name, or its position among the sheet tabs counted from 0. The default is the first sheet. A sheet that does not exist signals an error that lists the sheets.
+
+Each cell holds the value Excel last saved, so formulas are not recalculated. Unlike a CSV file, numbers are numbers, TRUE and FALSE are =t= and =nil=, and an error such as =#DIV/0!= is its text. A number styled as a date or time becomes a string such as ="2024-03-01"=, ="2024-03-01 13:30:00"=, or ="13:30:00"=. Empty cells, and empty rows and columns inside the data, are nil. A numeric heading is turned into a string, as in =datagrid-from-org-table=.
+
+#+begin_src emacs-lisp
+  (datagrid-from-xlsx-file "budget.xlsx" t)
+  (datagrid-from-xlsx-file "budget.xlsx" t "2026")
 #+end_src
 
 ** From an Org table
@@ -383,6 +395,7 @@ These functions still work but are obsolete since version 1.1. Byte-compiling co
 - Breaking: =datagrid-from-alist= signals an error when the columns have different lengths. Before, with =extend-uneven= nil, the default, it cut every column to the shortest one and dropped data without a warning. Pass =extend-uneven= non-nil to pad shorter columns with nil.
 - New: =datagrid-from-fixed-width-file= reads a fixed-width data file. A spec of =(HEADING START END)= entries, with positions counted from 1, names the fields to read and where they are.
 - New: =datagrid-from-tsv-file= reads a tab separated file with either CSV parser.
+- New: =datagrid-from-xlsx-file= reads a sheet of an Excel workbook, keeping numbers as numbers and turning dates into strings such as ="2024-03-01"=. It needs the unzip program and Emacs built with libxml2.
 - New: =datagrid-from-org-table= creates a datagrid from an Org table passed to a code block. It drops horizontal rules and turns numeric headings into strings, so a column headed =40= is found with ="40"=.
 - New: =datagrid-from-vectors= takes =:extend-uneven t= before the vectors, which pads shorter columns as in =datagrid-from-alist=. Without it, columns of different lengths signal an error, as before.
 - Breaking: reading CSV signals an error for a row with more fields than the first row, and the message names the row. Before, the other rows were padded to fit, and with headings the extra column had no heading. Short rows are still padded with nil. This matches pandas, polars, and readr.

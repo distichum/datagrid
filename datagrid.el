@@ -76,6 +76,7 @@
 (require 'cl-print)
 (require 'subr-x)
 (require 'seq)
+(require 'dom)
 
 (declare-function csv-mode "csv-mode")
 (declare-function csv-parse-current-row "csv-mode")
@@ -644,6 +645,175 @@ The first row sets the number of fields. A row with fewer fields is
 padded with nil. A row with more fields signals an error that names
 the row."
   (datagrid--from-delimited-file file-path headings parser ?\t))
+
+(defun datagrid--xlsx-part (file-path part)
+  "Return the parsed XML of PART in the xlsx archive at FILE-PATH.
+Return nil if the archive has no PART."
+  (with-temp-buffer
+    (let ((coding-system-for-read 'utf-8))
+      (when (eq 0 (call-process "unzip" nil '(t nil) nil "-p" file-path part))
+        (libxml-parse-xml-region (point-min) (point-max))))))
+
+(defun datagrid--xlsx-sheet-path (file-path workbook sheet)
+  "Return the archive path of SHEET in the xlsx file at FILE-PATH.
+WORKBOOK is the parsed xl/workbook.xml. SHEET is as in
+`datagrid-from-xlsx-file'."
+  (let* ((sheets (dom-by-tag workbook 'sheet))
+         (entry (if (stringp sheet)
+                    (cl-find sheet sheets :test #'equal
+                             :key (lambda (s) (dom-attr s 'name)))
+                  (and (natnump (or sheet 0)) (nth (or sheet 0) sheets))))
+         (rels (datagrid--xlsx-part file-path "xl/_rels/workbook.xml.rels"))
+         (target (and entry
+                      (dom-attr (cl-find (dom-attr entry 'id)
+                                         (dom-by-tag rels 'Relationship)
+                                         :test #'equal
+                                         :key (lambda (r) (dom-attr r 'Id)))
+                                'Target))))
+    (unless target
+      (error "No sheet %S. Sheets are %S" sheet
+             (mapcar (lambda (s) (dom-attr s 'name)) sheets)))
+    (if (string-prefix-p "/" target)
+        (substring target 1)
+      (concat "xl/" target))))
+
+(defun datagrid--xlsx-date-styles (styles)
+  "Return a vector with one element per cell style in STYLES.
+STYLES is the parsed xl/styles.xml. An element is non-nil if its
+style shows a number as a date or time."
+  (let ((custom (cl-loop for fmt in (dom-by-tag styles 'numFmt)
+                         collect (cons (dom-attr fmt 'numFmtId)
+                                       (dom-attr fmt 'formatCode)))))
+    (vconcat
+     (cl-loop
+      for xf in (dom-non-text-children (car (dom-by-tag styles 'cellXfs)))
+      for id = (string-to-number (or (dom-attr xf 'numFmtId) "0"))
+      for code = (cdr (assoc (dom-attr xf 'numFmtId) custom))
+      ;; Drop quoted text, [Red] and [$-409] sections, and escaped
+      ;; characters, then look for a date or time part.
+      collect (or (<= 14 id 22) (<= 45 id 47)
+                  (and code
+                       (string-match-p
+                        "[dmyhs]"
+                        (replace-regexp-in-string
+                         "\"[^\"]*\"\\|\\[[^]]*\\]\\|\\\\." "" code))))))))
+
+(defun datagrid--xlsx-date (serial date1904)
+  "Return SERIAL, an Excel date and time, as a string.
+SERIAL counts days from the start of 1900, or of 1904 if DATE1904 is
+non-nil. A whole number gives a date such as \"2024-03-01\", a number
+below 1 gives a time such as \"13:30:00\", and any other number gives
+both."
+  ;; The 1900 system counts 29 February 1900, which did not exist, so
+  ;; a date before March 1900 is a day behind the count.
+  (unless (or date1904 (< serial 1) (>= serial 61))
+    (setq serial (1+ serial)))
+  (format-time-string (cond ((integerp serial) "%F")
+                            ((< serial 1) "%T")
+                            (t "%F %T"))
+                      (round (* 86400 (- serial (if date1904 24107 25569))))
+                      t))
+
+(defun datagrid--xlsx-column (ref)
+  "Return the zero-based column of REF, a cell reference such as \"AB12\"."
+  (let ((col 0))
+    (dolist (char (string-to-list (string-trim-right ref "[0-9]+")) (1- col))
+      (setq col (+ (* col 26) (- char ?A) 1)))))
+
+(defun datagrid--xlsx-text (node)
+  "Return the text of NODE, an <si> or <is> element of a workbook.
+Phonetic guides, in <rPh> elements, are left out."
+  (mapconcat (lambda (n)
+               (if (eq (dom-tag n) 'rPh) "" (apply #'concat (dom-strings n))))
+             (dom-non-text-children node) ""))
+
+(defun datagrid--xlsx-value (cell strings dates date1904)
+  "Return the value of CELL, a <c> element of a worksheet.
+STRINGS is the vector of shared strings. DATES is as returned by
+`datagrid--xlsx-date-styles'. DATE1904 is as in `datagrid--xlsx-date'."
+  (let ((v (car (dom-strings (car (dom-by-tag cell 'v)))))
+        (style (string-to-number (or (dom-attr cell 's) "0"))))
+    (pcase (dom-attr cell 't)
+      ("s" (aref strings (string-to-number v)))
+      ("inlineStr" (datagrid--xlsx-text (car (dom-by-tag cell 'is))))
+      ("b" (equal v "1"))
+      ((or "str" "e" "d") v)
+      (_ (cond ((null v) nil)
+               ((and (< style (length dates)) (aref dates style))
+                (datagrid--xlsx-date (string-to-number v) date1904))
+               (t (string-to-number v)))))))
+
+(defun datagrid-from-xlsx-file (file-path &optional headings sheet)
+  "Return a datagrid from a sheet of the Excel workbook at FILE-PATH.
+If HEADINGS is nil, then there is not a headings row. If t, then
+there is. The default is nil.
+
+SHEET is the sheet's name, or its zero-based position among the
+sheet tabs. The default is the first sheet.
+
+A cell holds the value Excel last saved, so formulas are not
+recalculated. A value is a number, a string, t or nil for TRUE or
+FALSE, or the text of an error, such as \"#DIV/0!\". A number styled
+as a date or time gives a string such as \"2024-03-01\",
+\"2024-03-01 13:30:00\", or \"13:30:00\". An empty cell gives nil.
+Empty rows and columns inside the data give nil. A numeric heading
+is turned into a string, as in `datagrid-from-org-table'.
+
+The file must be in the xlsx format. Older xls files are not read.
+This runs the unzip program and needs Emacs built with libxml2."
+  (unless (libxml-available-p)
+    (error "Reading xlsx files needs Emacs built with libxml2"))
+  (unless (executable-find "unzip")
+    (error "Reading xlsx files needs the unzip program"))
+  (setq file-path (expand-file-name file-path))
+  (unless (file-exists-p file-path)
+    (signal 'file-missing
+            (list "Opening input file" "No such file or directory" file-path)))
+  (let* ((workbook (or (datagrid--xlsx-part file-path "xl/workbook.xml")
+                       (error "%s is not an xlsx workbook" file-path)))
+         (date1904 (member (dom-attr (car (dom-by-tag workbook 'workbookPr))
+                                     'date1904)
+                           '("1" "true")))
+         (strings (vconcat (mapcar #'datagrid--xlsx-text
+                                   (dom-by-tag (datagrid--xlsx-part
+                                                file-path "xl/sharedStrings.xml")
+                                               'si))))
+         (dates (datagrid--xlsx-date-styles
+                 (datagrid--xlsx-part file-path "xl/styles.xml")))
+         (rows (dom-by-tag (datagrid--xlsx-part
+                            file-path (datagrid--xlsx-sheet-path
+                                       file-path workbook sheet))
+                           'row))
+         (r -1)
+         ;; One (ROW COL VALUE) per cell with a value. A row or cell
+         ;; without a reference follows the one before it.
+         (cells (cl-loop
+                 for row in rows
+                 do (setq r (if-let* ((ref (dom-attr row 'r)))
+                                (1- (string-to-number ref))
+                              (1+ r)))
+                 nconc (let ((col -1))
+                         (cl-loop
+                          for c in (dom-by-tag row 'c)
+                          do (setq col (if-let* ((ref (dom-attr c 'r)))
+                                           (datagrid--xlsx-column ref)
+                                         (1+ col)))
+                          when (or (dom-by-tag c 'v) (dom-by-tag c 'is))
+                          collect (list r col (datagrid--xlsx-value
+                                               c strings dates date1904))))))
+         (nrows (apply #'max 0 (mapcar (lambda (x) (1+ (nth 0 x))) cells)))
+         (width (apply #'max 0 (mapcar (lambda (x) (1+ (nth 1 x))) cells)))
+         (grid (vconcat (cl-loop repeat nrows
+                                 collect (make-vector width nil)))))
+    (pcase-dolist (`(,i ,j ,value) cells)
+      (aset (aref grid i) j value))
+    (when (and headings (> (length grid) 0))
+      (cl-loop for h across (aref grid 0)
+               for j from 0
+               when (numberp h)
+               do (aset (aref grid 0) j (number-to-string h))))
+    (datagrid--from-rows (cl-loop for row across grid collect (append row nil))
+                         headings)))
 
 (defun datagrid-from-org-table (table &optional headings)
   "Return a datagrid from TABLE, an Org table as a list of rows.

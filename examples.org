@@ -210,6 +210,37 @@ Every value comes back as a string with its padding removed, so the
 leading zeros in =month= stay, and the blank =day= is an empty
 string. Only =n= is turned into a number.
 
+** datagrid-from-xlsx-file
+=datagrid-from-xlsx-file (file-path &optional headings sheet)=
+
+=datagrid-from-xlsx-file= reads one sheet of an Excel workbook. The
+third argument names the sheet, or gives its position among the tabs
+counted from 0. The block reads the workbook the tests use, whose
+second tab is =Members=.
+
+#+begin_src emacs-lisp
+  (datagrid-to-org-table
+   (datagrid-from-xlsx-file "test/datagrid-test.xlsx" t "Members"))
+#+end_src
+
+#+RESULTS:
+| name    | visits |              joined | member | 2026    |
+|---------+--------+---------------------+--------+---------|
+| Ann     |     34 |          2024-03-01 | t      | #DIV/0! |
+|         |    2.5 | 2024-03-01 13:30:00 |        | ok      |
+|         |        |                     |        |         |
+| Cy & Di |        |            18:00:00 |        |         |
+| Eve     |      7 |          1900-02-28 |        |         |
+
+Unlike a CSV file, a workbook knows its types. Numbers arrive as
+numbers, so =visits= needs no =datagrid-column-coerce=. TRUE and FALSE
+become =t= and =nil=. Cells styled as dates or times become strings,
+and =joined= shows a date, a date and time, and a time alone. The
+=#DIV/0!= cell holds a formula's error, and =ok= the text a formula
+last returned. Formulas are not recalculated. The empty row in the
+sheet is kept as a row of =nil=, and the numeric heading =2026= is
+turned into a string.
+
 ** datagrid-column-decode
 =datagrid-column-decode (datagrid col &optional default missing)=
 

@@ -484,6 +484,60 @@ Skip the test when neither csv-mode nor pcsv is installed."
                                 (error-message-string err)))))))
 
 
+;;;; datagrid-from-xlsx-file
+
+;; datagrid-test.xlsx has two sheets. "Notes", the first tab, holds
+;; one cell, AA1. "Members" holds every kind of cell value, a missing
+;; cell and row, styled empty cells past the data, and a row whose
+;; cells give no reference.
+
+(defconst datagrid-test-xlsx
+  (expand-file-name "datagrid-test.xlsx"
+                    (file-name-directory (or load-file-name buffer-file-name)))
+  "The workbook the xlsx tests read.")
+
+(ert-deftest datagrid-test-from-xlsx-file-values ()
+  (skip-unless (and (libxml-available-p) (executable-find "unzip")))
+  (should (equal (datagrid-to-alist
+                  (datagrid-from-xlsx-file datagrid-test-xlsx t "Members") t)
+                 '(("name" "Ann" nil nil "Cy & Di" "Eve")
+                   ("visits" 34 2.5 nil nil 7)
+                   ("joined" "2024-03-01" "2024-03-01 13:30:00" nil
+                    "18:00:00" "1900-02-28")
+                   ("member" t nil nil nil nil)
+                   ("2026" "#DIV/0!" "ok" nil nil nil)))))
+
+(ert-deftest datagrid-test-from-xlsx-file-sheet-by-position ()
+  ;; The first tab is read by default, though its file is sheet2.xml.
+  (skip-unless (and (libxml-available-p) (executable-find "unzip")))
+  (let ((dg (datagrid-from-xlsx-file datagrid-test-xlsx)))
+    (should (equal (datagrid-dimensions dg) '(27 . 1)))
+    (should (equal (datagrid-get-headings dg) (make-vector 27 nil)))
+    (should (equal (datagrid-pull dg 26) ["far"])))
+  (should (equal (datagrid-dimensions
+                  (datagrid-from-xlsx-file datagrid-test-xlsx nil 1))
+                 '(5 . 6))))
+
+(ert-deftest datagrid-test-from-xlsx-file-errors ()
+  (skip-unless (and (libxml-available-p) (executable-find "unzip")))
+  (dolist (sheet '("Nope" 2 -1 nope))
+    (should (string-match-p "Sheets are (\"Notes\" \"Members\")"
+                            (error-message-string
+                             (should-error (datagrid-from-xlsx-file
+                                            datagrid-test-xlsx t sheet))))))
+  (should-error (datagrid-from-xlsx-file "no-such-file.xlsx")
+                :type 'file-missing)
+  (datagrid-test-with-csv-file f "a,b\n"
+    (should-error (datagrid-from-xlsx-file f))))
+
+(ert-deftest datagrid-test-xlsx-date ()
+  (should (equal (datagrid--xlsx-date 1 nil) "1900-01-01"))
+  (should (equal (datagrid--xlsx-date 61 nil) "1900-03-01"))
+  (should (equal (datagrid--xlsx-date 0 t) "1904-01-01"))
+  ;; The same day is 1462 days earlier in the 1904 count.
+  (should (equal (datagrid--xlsx-date 43890.25 t) "2024-03-01 06:00:00")))
+
+
 ;;;; datagrid-from-org-table
 
 (ert-deftest datagrid-test-from-org-table-with-headings ()
