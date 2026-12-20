@@ -326,7 +326,8 @@ This runs the unzip program and needs Emacs built with libxml2."
                            '("1" "true")))
          (strings (vconcat (mapcar #'datagrid--xlsx-text
                                    (dom-by-tag (datagrid--zip-part
-                                                file-path "xl/sharedStrings.xml")
+                                                file-path
+                                                "xl/sharedStrings.xml")
                                                'si))))
          (dates (datagrid--xlsx-date-styles
                  (datagrid--zip-part file-path "xl/styles.xml")))
@@ -379,7 +380,8 @@ string is such as \"2024-03-01\", \"2024-03-01 13:30:00\", or
 \"13:30:00\", with seconds rounded. A time keeps hours past 23, as in
 \"36:00:00\"."
   (if (not (string-match (concat "\\(?:\\`\\([0-9-]+\\)T\\|\\`PT\\)"
-                                 "\\([0-9]+\\)[:H]\\([0-9]+\\)[:M]\\([0-9.]+\\)S?\\'")
+                                 "\\([0-9]+\\)[:H]\\([0-9]+\\)"
+                                 "[:M]\\([0-9.]+\\)S?\\'")
                          value))
       value
     (let ((date (match-string 1 value))
@@ -389,7 +391,8 @@ string is such as \"2024-03-01\", \"2024-03-01 13:30:00\", or
       (if date
           (format-time-string
            "%F %T" (time-add (date-to-time (concat date "T00:00:00Z")) secs) t)
-        (format "%02d:%02d:%02d" (/ secs 3600) (% (/ secs 60) 60) (% secs 60))))))
+        (format "%02d:%02d:%02d"
+                (/ secs 3600) (% (/ secs 60) 60) (% secs 60))))))
 
 (defun datagrid--ods-text (node)
   "Return the text of NODE, a paragraph of an OpenDocument file."
@@ -467,7 +470,8 @@ and needs Emacs built with libxml2."
         (dolist (cell (dom-non-text-children row))
           (let ((ncols (string-to-number
                         (or (dom-attr cell 'number-columns-repeated) "1"))))
-            (when (or (dom-attr cell 'value-type) (assq 'p (dom-children cell)))
+            (when (or (dom-attr cell 'value-type)
+                      (assq 'p (dom-children cell)))
               (let ((value (datagrid--ods-value cell)))
                 (dotimes (i nrows)
                   (dotimes (j ncols)
