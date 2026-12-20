@@ -383,3 +383,17 @@
   (100000 3 "pivot-longer: score, count" 125.94 126.54)
   (100000 3 "bind-rows: grid with itself" 23.22 24.69)
   (100000 3 "coalesce: note, alt" 23.25 23.73)))
+
+(:date "2026-12-15"
+ :commit "aa3d611+changes"
+ :emacs "30.2"
+ :machine "Intel(R) Core(TM) Ultra 5 235U"
+ :repeat 3
+ :note "CSV import cases only, 100,000 rows. Adds UTF-8 and UTF-16LE byte order mark cases. Run on aa3d611 with the uncommitted BOM changes to datagrid.el."
+ :results
+ ((100000 1 "from-csv-file: csv-mode" 1401.05 1504.65)
+  (100000 1 "from-csv-file: pcsv" 946.27 960.96)
+  (100000 1 "from-csv-file: csv-mode, UTF-8 BOM" 1348.51 1370.47)
+  (100000 1 "from-csv-file: pcsv, UTF-8 BOM" 923.39 926.31)
+  (100000 1 "from-csv-file: csv-mode, UTF-16LE BOM" 1266.22 1329.26)
+  (100000 1 "from-csv-file: pcsv, UTF-16LE BOM" 899.57 905.27)))

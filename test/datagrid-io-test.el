@@ -30,6 +30,16 @@
      (unwind-protect (progn ,@body)
        (delete-file ,var))))
 
+(defmacro datagrid-test-with-bytes-file (var bytes &rest body)
+  "Run BODY with VAR bound to a temporary file holding BYTES unchanged.
+BYTES is a unibyte string, so a test can write a byte order mark or a
+file in any coding."
+  (declare (indent 2))
+  `(let ((,var (let ((coding-system-for-write 'no-conversion))
+                 (make-temp-file "datagrid-test" nil ".csv" ,bytes))))
+     (unwind-protect (progn ,@body)
+       (delete-file ,var))))
+
 (defmacro datagrid-test-each-parser (parser &rest body)
   "Run BODY once for each installed CSV parser, with PARSER bound to it.
 Skip the test when neither csv-mode nor pcsv is installed."
@@ -88,6 +98,15 @@ Skip the test when neither csv-mode nor pcsv is installed."
   (datagrid-test-with-csv-buffer "1\n2,3\n"
     (should-error (datagrid-from-csv-buffer (current-buffer)))))
 
+(ert-deftest datagrid-test-from-csv-buffer-skips-bom ()
+  ;; A byte order mark left in the buffer is not part of the first
+  ;; field, and a quoted first field is still unquoted.
+  (skip-unless (require 'csv-mode nil t))
+  (datagrid-test-with-csv-buffer "\uFEFF\"a\",b\n1,2\n"
+    (should (equal (datagrid-get-headings
+                    (datagrid-from-csv-buffer (current-buffer) t))
+                   ["a" "b"]))))
+
 (ert-deftest datagrid-test-from-csv-file-with-headings ()
   ;; CRLF line endings are accepted.
   (datagrid-test-each-parser parser
@@ -145,6 +164,90 @@ Skip the test when neither csv-mode nor pcsv is installed."
       (should (equal (datagrid-dimensions (datagrid-from-csv-file f t parser))
                      '(0 . 0))))))
 
+(ert-deftest datagrid-test-from-csv-file-skips-bom ()
+  ;; A UTF-8 byte order mark is not part of the first heading, and a
+  ;; quoted first field is still unquoted.
+  (datagrid-test-each-parser parser
+    (datagrid-test-with-bytes-file f "\357\273\277\"a\",b\r\n1,2\r\n"
+      (let ((dg (datagrid-from-csv-file f t parser)))
+        (should (equal (datagrid-get-headings dg) ["a" "b"]))
+        (should (equal (datagrid-to-alist dg) '(("1") ("2"))))))
+    (datagrid-test-with-bytes-file f "\357\273\277"
+      (should (equal (datagrid-dimensions (datagrid-from-csv-file f t parser))
+                     '(0 . 0))))))
+
+(ert-deftest datagrid-test-from-csv-file-skips-bom-forced-coding ()
+  ;; The byte order mark is skipped even when the file is read as plain
+  ;; UTF-8, which keeps the mark as a character.
+  (skip-unless (require 'csv-mode nil t))
+  (datagrid-test-with-bytes-file f "\357\273\277a,b\n1,2\n"
+    (let ((coding-system-for-read 'utf-8))
+      (should (equal (datagrid-get-headings (datagrid-from-csv-file f t))
+                     ["a" "b"])))))
+
+(ert-deftest datagrid-test-from-csv-file-pcsv-bom-across-blocks ()
+  ;; pcsv reads a file in blocks. With a byte order mark, every block
+  ;; must still decode the same as a file without one, including
+  ;; multibyte text and quoted fields that cross a block boundary.
+  (skip-unless (require 'pcsv nil t))
+  (let* ((body (concat "id,name,note\n"
+                       (cl-loop for i below 2000
+                                concat (format "%d,caf\303\251%d,\"a, b\"\n"
+                                               i i))))
+         (large-file-warning-threshold 20000))
+    (datagrid-test-with-bytes-file plain body
+      (datagrid-test-with-bytes-file bom (concat "\357\273\277" body)
+        (let ((want (datagrid-to-alist
+                     (datagrid-from-csv-file plain t 'pcsv) t)))
+          (should (equal (car (nth 1 want)) "name"))
+          (should (equal (nth 1 (nth 1 want)) "café0"))
+          (should (equal (datagrid-to-alist
+                          (datagrid-from-csv-file bom t 'pcsv) t)
+                         want)))))))
+
+(ert-deftest datagrid-test-from-csv-file-pcsv-latin-1 ()
+  ;; A file without a byte order mark keeps pcsv's own guess of its
+  ;; coding, so a Latin-1 file is not read as UTF-8.
+  (skip-unless (require 'pcsv nil t))
+  (datagrid-test-with-bytes-file f "a,caf\351\n1,2\n"
+    (should (equal (datagrid-get-headings (datagrid-from-csv-file f t 'pcsv))
+                   ["a" "café"]))))
+
+(ert-deftest datagrid-test-from-csv-file-utf-16 ()
+  ;; A UTF-16 file with a byte order mark is read in either byte order.
+  ;; It is larger than a pcsv block, because pcsv would split a
+  ;; little-endian newline between blocks.
+  (let* ((text (concat "id,name\n"
+                       (cl-loop for i below 500
+                                concat (format "%d,Köln%d\n" i i))))
+         (large-file-warning-threshold 20000))
+    (dolist (coding '(utf-16le-with-signature utf-16be-with-signature))
+      (datagrid-test-with-bytes-file f (encode-coding-string text coding)
+        (datagrid-test-each-parser parser
+          (let ((dg (datagrid-from-csv-file f t parser)))
+            (should (equal (datagrid-get-headings dg) ["id" "name"]))
+            (should (equal (datagrid-dimensions dg) '(2 . 500)))
+            (should (equal (aref (datagrid-pull dg "name") 499)
+                           "Köln499"))))))))
+
+(ert-deftest datagrid-test-from-tsv-file-utf-16 ()
+  (datagrid-test-each-parser parser
+    (datagrid-test-with-bytes-file f
+        (encode-coding-string "a\tb\nx, y\tKöln\n" 'utf-16le-with-signature)
+      (should (equal (datagrid-to-alist (datagrid-from-tsv-file f t parser) t)
+                     '(("a" "x, y") ("b" "Köln")))))))
+
+(ert-deftest datagrid-test-from-csv-file-pcsv-narrowed-caller ()
+  ;; pcsv decodes from the start of the buffer that is current when it
+  ;; is called, so a narrowed buffer must not leave text undecoded.
+  (skip-unless (require 'pcsv nil t))
+  (datagrid-test-with-bytes-file f "a,b\nx,K\303\266ln\n"
+    (with-temp-buffer
+      (insert (make-string 40 ?x))
+      (narrow-to-region 21 41)
+      (should (equal (datagrid-pull (datagrid-from-csv-file f t 'pcsv) "b")
+                     ["Köln"])))))
+
 
 ;;;; datagrid-from-tsv-file
 
@@ -154,6 +257,13 @@ Skip the test when neither csv-mode nor pcsv is installed."
     (datagrid-test-with-csv-file f "a\tb\tc\r\n1\tx, y\t3\r\n4\t\t6\r\n"
       (should (equal (datagrid-to-alist (datagrid-from-tsv-file f t parser) t)
                      '(("a" "1" "4") ("b" "x, y" "") ("c" "3" "6")))))))
+
+(ert-deftest datagrid-test-from-tsv-file-skips-bom ()
+  (datagrid-test-each-parser parser
+    (datagrid-test-with-bytes-file f "\357\273\277a\tb\n1\t2\n"
+      (should (equal (datagrid-get-headings
+                      (datagrid-from-tsv-file f t parser))
+                     ["a" "b"])))))
 
 (ert-deftest datagrid-test-from-tsv-file-without-headings ()
   (datagrid-test-each-parser parser
@@ -250,6 +360,22 @@ Skip the test when neither csv-mode nor pcsv is installed."
     (let ((dg (datagrid-from-fixed-width-file f '(("a" 1 1) ("b" 2 3)))))
       (should (equal (datagrid-dimensions dg) '(2 . 0)))
       (should (equal (datagrid-get-headings dg) ["a" "b"])))))
+
+(ert-deftest datagrid-test-from-fixed-width-file-skips-bom ()
+  ;; A byte order mark does not shift the positions on line 1, whether
+  ;; decoding drops it or keeps it, and a file that holds only a mark
+  ;; has no rows.
+  (datagrid-test-with-bytes-file f "\357\273\277ab12\ncd34\n"
+    (dolist (coding '(nil utf-8))
+      (let ((coding-system-for-read coding))
+        (should (equal (datagrid-to-alist
+                        (datagrid-from-fixed-width-file
+                         f '(("x" 1 2) ("n" 3 4))))
+                       '(("ab" "cd") ("12" "34")))))))
+  (datagrid-test-with-bytes-file f "\357\273\277"
+    (should (equal (datagrid-dimensions
+                    (datagrid-from-fixed-width-file f '(("a" 1 1))))
+                   '(1 . 0)))))
 
 (ert-deftest datagrid-test-from-fixed-width-file-bad-spec ()
   (datagrid-test-with-fwf-file f "abc\n"

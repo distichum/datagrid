@@ -289,9 +289,12 @@ with the same NAME is replaced, so reloading this file is safe."
  :setup #'datagrid-bench--rows
  :run (lambda (rows) (datagrid--from-rows rows t)))
 
-(defun datagrid-bench--write-csv (dg)
-  "Write DG to a temporary CSV file and return its name."
-  (let ((file (make-temp-file "datagrid-bench-" nil ".csv")))
+(defun datagrid-bench--write-csv (dg &optional coding)
+  "Write DG to a temporary CSV file and return its name.
+CODING is the coding system to write the file in. If it is nil, Emacs
+chooses one, which gives UTF-8 without a byte order mark."
+  (let ((file (make-temp-file "datagrid-bench-" nil ".csv"))
+        (coding-system-for-write coding))
     (datagrid-to-csv-file dg file t)
     file))
 
@@ -306,6 +309,35 @@ with the same NAME is replaced, so reloading this file is safe."
  "from-csv-file: pcsv" 1
  :requires 'pcsv
  :setup #'datagrid-bench--write-csv
+ :run (lambda (file) (datagrid-from-csv-file file t 'pcsv))
+ :teardown #'delete-file)
+
+(datagrid-bench-define
+ "from-csv-file: csv-mode, UTF-8 BOM" 1
+ :requires 'csv-mode
+ :setup (lambda (dg) (datagrid-bench--write-csv dg 'utf-8-with-signature))
+ :run (lambda (file) (datagrid-from-csv-file file t))
+ :teardown #'delete-file)
+
+(datagrid-bench-define
+ "from-csv-file: pcsv, UTF-8 BOM" 1
+ :requires 'pcsv
+ :setup (lambda (dg) (datagrid-bench--write-csv dg 'utf-8-with-signature))
+ :run (lambda (file) (datagrid-from-csv-file file t 'pcsv))
+ :teardown #'delete-file)
+
+(datagrid-bench-define
+ "from-csv-file: csv-mode, UTF-16LE BOM" 1
+ :requires 'csv-mode
+ :setup (lambda (dg) (datagrid-bench--write-csv dg 'utf-16le-with-signature))
+ :run (lambda (file) (datagrid-from-csv-file file t))
+ :teardown #'delete-file)
+
+;; pcsv reads a UTF-16 file whole, not in blocks.
+(datagrid-bench-define
+ "from-csv-file: pcsv, UTF-16LE BOM" 1
+ :requires 'pcsv
+ :setup (lambda (dg) (datagrid-bench--write-csv dg 'utf-16le-with-signature))
  :run (lambda (file) (datagrid-from-csv-file file t 'pcsv))
  :teardown #'delete-file)
 

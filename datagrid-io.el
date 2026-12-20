@@ -42,9 +42,16 @@
 (declare-function csv-parse-current-row "csv-mode")
 (declare-function csv-set-separator "csv-mode")
 (declare-function pcsv-file-parser "pcsv")
+(declare-function pcsv-parse-file "pcsv")
 (declare-function make-vtable "vtable")
 ;; Declared special so that binding it reaches the pcsv package.
 (defvar pcsv-separator)
+
+(defconst datagrid--bom-codings
+  '(("\357\273\277" . utf-8-with-signature)
+    ("\377\376" . utf-16le-with-signature)
+    ("\376\377" . utf-16be-with-signature))
+  "Byte order marks, as unibyte strings, with the coding each one names.")
 
 ;;;; Import
 (defun datagrid--from-rows (rows headings)
@@ -74,12 +81,29 @@ This requires the csv-mode package."
   (require 'csv-mode)
   (with-current-buffer buffer-or-name
     (save-excursion
-      (let ((rows nil))
-        (goto-char (point-min))
-        (while (not (eobp))
-          (push (csv-parse-current-row) rows)
-          (forward-line))
-        (datagrid--from-rows (nreverse rows) headings)))))
+      (save-restriction
+        ;; Skip a byte order mark left in the buffer.
+        (when (eq (char-after (point-min)) #xFEFF)
+          (narrow-to-region (1+ (point-min)) (point-max)))
+        (let ((rows nil))
+          (goto-char (point-min))
+          (while (not (eobp))
+            (push (csv-parse-current-row) rows)
+            (forward-line))
+          (datagrid--from-rows (nreverse rows) headings))))))
+
+(defun datagrid--file-bom-coding (file-path)
+  "Return the coding system named by the byte order mark of FILE-PATH.
+The value is a key of `datagrid--bom-codings'. Return nil if the file
+has no byte order mark or does not exist."
+  (and (file-exists-p file-path)
+       (with-temp-buffer
+         (set-buffer-multibyte nil)
+         (insert-file-contents-literally file-path nil 0 3)
+         (let ((head (buffer-string)))
+           (cl-loop for (bom . coding) in datagrid--bom-codings
+                    when (string-prefix-p bom head)
+                    return coding)))))
 
 (defun datagrid--from-delimited-file (file-path headings parser
                                                 &optional separator)
@@ -101,14 +125,27 @@ parser is configured to use."
        (datagrid-from-csv-buffer (current-buffer) headings)))
     ('pcsv
      (require 'pcsv)
-     (let* ((pcsv-separator (or separator pcsv-separator))
-            (reader (pcsv-file-parser file-path)))
-       (unwind-protect
-           (datagrid--from-rows (cl-loop for row = (funcall reader)
-                                         while row
-                                         collect row)
+     ;; pcsv guesses the coding of each block it reads, and its guess
+     ;; keeps a byte order mark and never finds UTF-16, so name the
+     ;; coding when the file has a byte order mark.
+     (let ((pcsv-separator (or separator pcsv-separator))
+           (coding (datagrid--file-bom-coding file-path)))
+       (if (memq coding '(utf-16le-with-signature utf-16be-with-signature))
+           ;; pcsv ends each block at a newline byte, which can split a
+           ;; UTF-16 character, so read the whole file at once.
+           (datagrid--from-rows (pcsv-parse-file file-path coding)
                                 headings)
-         (funcall reader t))))
+         ;; pcsv puts its first marker in the current buffer, and it
+         ;; decodes from there. A fresh buffer puts the marker at the
+         ;; start, where a narrowed buffer would put it past the start.
+         (with-temp-buffer
+           (let ((reader (pcsv-file-parser file-path coding)))
+             (unwind-protect
+                 (datagrid--from-rows (cl-loop for row = (funcall reader)
+                                               while row
+                                               collect row)
+                                      headings)
+               (funcall reader t)))))))
     (_ (error "Unknown CSV parser: %S" parser))))
 
 (defun datagrid-from-csv-file (file-path &optional headings parser
@@ -123,6 +160,9 @@ PARSER selects the CSV backend:
                                 which handles multiline quoted fields and
                                 very large files without regex-stack
                                 overflow. Requires the pcsv package.
+                                Reads a UTF-16 file whole, not in
+                                blocks, and only if it starts with a
+                                byte order mark.
 
 The first row sets the number of fields. A row with fewer fields is
 padded with nil. A row with more fields signals an error that names
@@ -501,10 +541,15 @@ numbers.
 
 Lines may end in LF or CRLF. Positions count characters after Emacs
 decodes the file, which is the same as counting bytes in an ASCII file.
-An empty file gives a datagrid with the columns of SPEC and no rows."
+A byte order mark at the start of the file is not counted. An empty
+file gives a datagrid with the columns of SPEC and no rows."
   (datagrid--check-fixed-width-spec spec)
   (with-temp-buffer
     (insert-file-contents file-path)
+    ;; Decoding drops a byte order mark unless the file is read with a
+    ;; coding that keeps it. A kept mark would shift line 1 by one.
+    (when (eq (char-after (point-min)) #xFEFF)
+      (delete-region (point-min) (1+ (point-min))))
     (let* ((nrows (count-lines (point-min) (point-max)))
            (vecs (cl-loop repeat (length spec)
                           collect (make-vector nrows nil))))
