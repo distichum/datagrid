@@ -110,9 +110,10 @@ newest runs follow. RECENT defaults to 3. Times are best of the run's
 repeats, in ms.
 
 When two or more runs are shown, the last column is the speedup: the
-oldest time divided by the newest. 2.0 means the case takes half as
-long, and below 1.0 means it got slower. A case missing from a run is
-blank.
+case's oldest time divided by its newest, from the runs shown that
+have the case. 2.0 means the case takes half as long, and below 1.0
+means it got slower. A case missing from a run is blank in that run's
+column. The speedup is blank when fewer than two runs have the case.
 
 The table is a list of rows with a header and `hline', as a source
 block with \":results table\" expects."
@@ -145,12 +146,15 @@ block with \":results table\" expects."
                                      (and (eql (car r) nrows)
                                           (equal (nth 2 r) name)))
                                    (plist-get run :results))))
-      for old = (car times)
-      for new = (car (last times))
+      ;; Compare the case's oldest and newest times, skipping runs
+      ;; that left it out, so a partial run does not blank the speedup.
+      for present = (remq nil times)
+      for old = (car present)
+      for new = (car (last present))
       collect (append (list (format "T%d" tier) name)
                       (cl-loop for time in times collect (or time ""))
                       (when speedup
-                        (list (if (and old new (> new 0))
+                        (list (if (and (cdr present) (> new 0))
                                   (/ (round (* 100 (/ old new))) 100.0)
                                 ""))))))))
 

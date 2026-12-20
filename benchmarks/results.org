@@ -22,9 +22,11 @@ a name, a block shows the machine of the newest run, so its table would
 change whenever another machine records a run.
 
 Each table shows the oldest run at that size and the three newest. Times
-are best ms. "Speedup" is the oldest time divided by the newest, so 2.0
-means the case takes half as long, and below 1.0 means it got slower. A
-blank cell means the case did not run.
+are best ms. "Speedup" is a case's oldest time divided by its newest,
+counting only the runs shown that have the case, so 2.0 means the case
+takes half as long, and below 1.0 means it got slower. A blank cell
+means the case did not run. The speedup is blank when fewer than two
+runs have the case.
 
 The machine runs faster on some days than others, even for code that did
 not change. Before reading a ratio as a speedup, check cases from the
@@ -120,8 +122,8 @@ commits f9e7d4b and 258de2c, run one after the other, both took about
 | T1   | summarize :by group, +            |               3.99 |               2.12 |               2.35 |     1.7 |
 | T1   | safe-transpose: rows to columns   |               6.66 |                3.6 |               3.85 |    1.73 |
 | T1   | from-rows: import row lists       |               8.49 |               4.75 |               4.88 |    1.74 |
-| T1   | from-csv-file: csv-mode           |                    |             143.56 |             140.81 |         |
-| T1   | from-csv-file: pcsv               |                    |              103.3 |             113.47 |         |
+| T1   | from-csv-file: csv-mode           |                    |             143.56 |             140.81 |    1.02 |
+| T1   | from-csv-file: pcsv               |                    |              103.3 |             113.47 |    0.91 |
 | T1   | to-org-table                      |              35.68 |              20.13 |              20.74 |    1.72 |
 | T1   | to-org-table :digits 2            |              44.63 |              24.17 |              26.66 |    1.67 |
 | T1   | to-org-table :footer              |              78.39 |              46.12 |               50.5 |    1.55 |
@@ -174,59 +176,63 @@ commits f9e7d4b and 258de2c, run one after the other, both took about
 #+end_src
 
 #+RESULTS:
-| Tier | Case                              | 2026-12-02 258de2c | 2026-12-02 0a4785a | Speedup |
-|------+-----------------------------------+--------------------+--------------------+---------|
-| T1   | calc wrapper: vmean of score      |             260.75 |             260.16 |     1.0 |
-| T1   | calc wrapper: vmedian of score    |             429.14 |             448.76 |    0.96 |
-| T1   | reduce-vec: + of score, no Calc   |               1.96 |               1.91 |    1.03 |
-| T1   | report-ratio: score               |            1042.67 |             1053.9 |    0.99 |
-| T1   | report-ordinal: rating, decoded   |             126.94 |             127.57 |     1.0 |
-| T1   | summarize :by group, Calc vmean   |             283.83 |             282.57 |     1.0 |
-| T1   | summarize :by group, +            |              25.65 |              24.45 |    1.05 |
-| T1   | safe-transpose: rows to columns   |              56.31 |               55.2 |    1.02 |
-| T1   | from-rows: import row lists       |              70.38 |              69.33 |    1.02 |
-| T1   | from-csv-file: csv-mode           |            1210.85 |            1196.44 |    1.01 |
-| T1   | from-csv-file: pcsv               |             976.82 |             971.16 |    1.01 |
-| T1   | to-org-table                      |             257.92 |             257.79 |     1.0 |
-| T1   | to-org-table :digits 2            |             316.44 |             312.71 |    1.01 |
-| T1   | to-org-table :footer              |             387.77 |             393.53 |    0.99 |
-| T1   | insert-csv into a buffer          |             893.45 |             890.53 |     1.0 |
-| T2   | distinct: group                   |              15.22 |              14.87 |    1.02 |
-| T2   | distinct: all columns             |              91.39 |              89.75 |    1.02 |
-| T2   | sort: one key, strings            |             106.02 |             106.06 |     1.0 |
-| T2   | sort: one key, floats             |              81.36 |              80.97 |     1.0 |
-| T2   | sort: one key, floats, :lessp <   |              69.86 |              67.29 |    1.04 |
-| T2   | sort: three keys                  |             248.45 |             240.77 |    1.03 |
-| T2   | count: group                      |               5.04 |               5.04 |     1.0 |
-| T2   | pull every column, natural order  |               0.01 |               0.01 |     1.0 |
-| T2   | pull every column, after sort     |               66.6 |              62.84 |    1.06 |
-| T2   | get-elt by index, every row       |              10.23 |              10.32 |    0.99 |
-| T2   | get-elt by heading, every row     |              151.0 |              59.48 |    2.54 |
-| T2   | mutate: new column                |               6.25 |                6.5 |    0.96 |
-| T2   | mutate: new column, after sort    |              78.46 |              76.36 |    1.03 |
-| T2   | mutate: replace column            |               6.16 |               6.28 |    0.98 |
-| T2   | filter: one column                |               8.46 |                8.7 |    0.97 |
-| T2   | filter: two columns               |              11.24 |              10.64 |    1.06 |
-| T2   | create-mask + filter-by-mask      |               6.38 |               6.83 |    0.93 |
-| T2   | column-coerce: two columns        |               2.81 |               2.67 |    1.05 |
-| T2   | column-decode: rating             |               4.35 |                4.3 |    1.01 |
-| T3   | remove-row: every 10th row        |            1124.51 |               5.25 |  214.19 |
-| T3   | add-row: one row                  |               1.58 |               1.55 |    1.02 |
-| T3   | left-join on group, 2 columns     |              10.16 |              10.36 |    0.98 |
-| T3   | left-join on id, 2 columns        |              14.76 |              14.69 |     1.0 |
-| T3   | inner-join on id, 2 columns       |              75.85 |              76.04 |     1.0 |
-| T3   | full-join on id, extra keys       |              47.85 |              48.87 |    0.98 |
-| T3   | anti-join on id                   |              13.68 |              13.51 |    1.01 |
-| T3   | rows-patch on id: note            |              14.08 |              13.96 |    1.01 |
-| T3   | summarize :by bucket, +           |              60.83 |              61.05 |     1.0 |
-| T3   | summarize-across by group         |              65.58 |              54.18 |    1.21 |
-| T3   | group-by: group                   |             101.71 |             100.15 |    1.02 |
-| T3   | group-modify by group, first row  |              21.64 |              19.96 |    1.08 |
-| T3   | group-modify by bucket, first row |             152.94 |             163.42 |    0.94 |
-| T3   | pivot-wider: bucket x metric      |              57.03 |              54.19 |    1.05 |
-| T3   | pivot-longer: score, count        |             126.02 |             125.94 |     1.0 |
-| T3   | bind-rows: grid with itself       |              22.92 |              23.22 |    0.99 |
-| T3   | coalesce: note, alt               |              22.44 |              23.25 |    0.97 |
+| Tier | Case                                  | 2026-12-02 258de2c | 2026-12-02 0a4785a | 2026-12-15 aa3d611+changes | Speedup |
+|------+---------------------------------------+--------------------+--------------------+----------------------------+---------|
+| T1   | from-csv-file: csv-mode               |            1210.85 |            1196.44 |                    1401.05 |    0.86 |
+| T1   | from-csv-file: pcsv                   |             976.82 |             971.16 |                     946.27 |    1.03 |
+| T1   | from-csv-file: csv-mode, UTF-8 BOM    |                    |                    |                    1348.51 |         |
+| T1   | from-csv-file: pcsv, UTF-8 BOM        |                    |                    |                     923.39 |         |
+| T1   | from-csv-file: csv-mode, UTF-16LE BOM |                    |                    |                    1266.22 |         |
+| T1   | from-csv-file: pcsv, UTF-16LE BOM     |                    |                    |                     899.57 |         |
+| T1   | calc wrapper: vmean of score          |             260.75 |             260.16 |                            |     1.0 |
+| T1   | calc wrapper: vmedian of score        |             429.14 |             448.76 |                            |    0.96 |
+| T1   | reduce-vec: + of score, no Calc       |               1.96 |               1.91 |                            |    1.03 |
+| T1   | report-ratio: score                   |            1042.67 |             1053.9 |                            |    0.99 |
+| T1   | report-ordinal: rating, decoded       |             126.94 |             127.57 |                            |     1.0 |
+| T1   | summarize :by group, Calc vmean       |             283.83 |             282.57 |                            |     1.0 |
+| T1   | summarize :by group, +                |              25.65 |              24.45 |                            |    1.05 |
+| T1   | safe-transpose: rows to columns       |              56.31 |               55.2 |                            |    1.02 |
+| T1   | from-rows: import row lists           |              70.38 |              69.33 |                            |    1.02 |
+| T1   | to-org-table                          |             257.92 |             257.79 |                            |     1.0 |
+| T1   | to-org-table :digits 2                |             316.44 |             312.71 |                            |    1.01 |
+| T1   | to-org-table :footer                  |             387.77 |             393.53 |                            |    0.99 |
+| T1   | insert-csv into a buffer              |             893.45 |             890.53 |                            |     1.0 |
+| T2   | distinct: group                       |              15.22 |              14.87 |                            |    1.02 |
+| T2   | distinct: all columns                 |              91.39 |              89.75 |                            |    1.02 |
+| T2   | sort: one key, strings                |             106.02 |             106.06 |                            |     1.0 |
+| T2   | sort: one key, floats                 |              81.36 |              80.97 |                            |     1.0 |
+| T2   | sort: one key, floats, :lessp <       |              69.86 |              67.29 |                            |    1.04 |
+| T2   | sort: three keys                      |             248.45 |             240.77 |                            |    1.03 |
+| T2   | count: group                          |               5.04 |               5.04 |                            |     1.0 |
+| T2   | pull every column, natural order      |               0.01 |               0.01 |                            |     1.0 |
+| T2   | pull every column, after sort         |               66.6 |              62.84 |                            |    1.06 |
+| T2   | get-elt by index, every row           |              10.23 |              10.32 |                            |    0.99 |
+| T2   | get-elt by heading, every row         |              151.0 |              59.48 |                            |    2.54 |
+| T2   | mutate: new column                    |               6.25 |                6.5 |                            |    0.96 |
+| T2   | mutate: new column, after sort        |              78.46 |              76.36 |                            |    1.03 |
+| T2   | mutate: replace column                |               6.16 |               6.28 |                            |    0.98 |
+| T2   | filter: one column                    |               8.46 |                8.7 |                            |    0.97 |
+| T2   | filter: two columns                   |              11.24 |              10.64 |                            |    1.06 |
+| T2   | create-mask + filter-by-mask          |               6.38 |               6.83 |                            |    0.93 |
+| T2   | column-coerce: two columns            |               2.81 |               2.67 |                            |    1.05 |
+| T2   | column-decode: rating                 |               4.35 |                4.3 |                            |    1.01 |
+| T3   | remove-row: every 10th row            |            1124.51 |               5.25 |                            |  214.19 |
+| T3   | add-row: one row                      |               1.58 |               1.55 |                            |    1.02 |
+| T3   | left-join on group, 2 columns         |              10.16 |              10.36 |                            |    0.98 |
+| T3   | left-join on id, 2 columns            |              14.76 |              14.69 |                            |     1.0 |
+| T3   | inner-join on id, 2 columns           |              75.85 |              76.04 |                            |     1.0 |
+| T3   | full-join on id, extra keys           |              47.85 |              48.87 |                            |    0.98 |
+| T3   | anti-join on id                       |              13.68 |              13.51 |                            |    1.01 |
+| T3   | rows-patch on id: note                |              14.08 |              13.96 |                            |    1.01 |
+| T3   | summarize :by bucket, +               |              60.83 |              61.05 |                            |     1.0 |
+| T3   | summarize-across by group             |              65.58 |              54.18 |                            |    1.21 |
+| T3   | group-by: group                       |             101.71 |             100.15 |                            |    1.02 |
+| T3   | group-modify by group, first row      |              21.64 |              19.96 |                            |    1.08 |
+| T3   | group-modify by bucket, first row     |             152.94 |             163.42 |                            |    0.94 |
+| T3   | pivot-wider: bucket x metric          |              57.03 |              54.19 |                            |    1.05 |
+| T3   | pivot-longer: score, count            |             126.02 |             125.94 |                            |     1.0 |
+| T3   | bind-rows: grid with itself           |              22.92 |              23.22 |                            |    0.99 |
+| T3   | coalesce: note, alt                   |              22.44 |              23.25 |                            |    0.97 |
 
 * 2026-11-27 Full suite, 10,000 rows x 20 columns
 
