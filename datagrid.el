@@ -971,9 +971,11 @@ any existing row-order."
     (cl-loop for i from 0
              for r in rows do
              (aset new-order i (datagrid--row-at datagrid r)))
-    (datagrid-make :columns (datagrid-columns datagrid)
-                   :row-order new-order
-                   :col-order (datagrid-col-order datagrid))))
+    ;; The columns were checked when DATAGRID was made. Checking them
+    ;; again here is slow, since this runs once per group.
+    (datagrid--make-raw :columns (datagrid-columns datagrid)
+                        :row-order new-order
+                        :col-order (datagrid-col-order datagrid))))
 
 (defun datagrid--group-rows (datagrid key-indices)
   "Return the rows of DATAGRID grouped by the columns at KEY-INDICES.
