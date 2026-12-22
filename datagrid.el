@@ -142,9 +142,9 @@ Converting such categories to numerical codes better allows them
 to be sorted and counted by computer programs. The alist key
 could also hold the numbers/codes and the values could be the
 label."
-  (heading nil :type string :documentation "Column heading")
-  (data nil :type vector :documentation "The column's data")
-  (lom nil :type string :documentation "Level of measurement.")
+  (heading nil :type (or null string) :documentation "Column heading")
+  (data nil :type (or null vector) :documentation "The column's data")
+  (lom nil :type (or null string) :documentation "Level of measurement.")
   (code nil :type list :documentation "An alist used to code or decode values."))
 
 (cl-defstruct (datagrid (:constructor datagrid--make-raw)
@@ -166,9 +166,12 @@ natural physical order.
 The order slots allow sort, filter, slice, and select operations to
 return new datagrids that share underlying column data with the
 source, by composing permutations instead of copying data."
-  (columns nil :type vector :documentation "Vector of datagrid-column structs.")
-  (row-order nil :type vector :documentation "Row permutation, or nil for identity.")
-  (col-order nil :type vector :documentation "Column permutation, or nil for identity."))
+  (columns nil :type (or null vector)
+   :documentation "Vector of datagrid-column structs.")
+  (row-order nil :type (or null vector)
+   :documentation "Row permutation, or nil for identity.")
+  (col-order nil :type (or null vector)
+   :documentation "Column permutation, or nil for identity."))
 
 (defsubst datagrid--row-at (dg i)
   "Return the physical row index for logical row I in DG.
@@ -210,16 +213,39 @@ COLUMNS is a vector of datagrid-column structs."
                          (= (length (datagrid-column-data c)) first-len)))
                   columns))))
 
+(defun datagrid--empty-p (v)
+  "Return non-nil if V should be treated as missing.
+Nil and empty strings are considered empty."
+  (or (null v) (and (stringp v) (string-empty-p v))))
+
+(defun datagrid--check-headings (dg)
+  "Signal an error if two logical columns of DG share a heading.
+Missing headings (per `datagrid--empty-p') may repeat."
+  (let ((seen (make-hash-table :test #'equal))
+        (cols (datagrid-columns dg)))
+    (dotimes (j (datagrid--ncols dg))
+      (let ((h (datagrid-column-heading (aref cols (datagrid--col-at dg j)))))
+        (unless (datagrid--empty-p h)
+          (when (gethash h seen)
+            (error "More than one column has the heading %S" h))
+          (puthash h t seen))))))
+
 (cl-defun datagrid-make (&key columns row-order col-order)
   "Construct a datagrid.
 COLUMNS is a vector of datagrid-column structs that must all have the
 same data length. ROW-ORDER and COL-ORDER are optional permutation
-vectors, or nil for natural order."
+vectors, or nil for natural order.
+
+Signal an error if two columns have the same heading. Any number of
+columns may have no heading, meaning nil or an empty string. Columns
+that COL-ORDER leaves out are not checked."
   (unless (datagrid--columns-equal-length-p columns)
     (error "Columns have unequal data lengths"))
-  (datagrid--make-raw :columns columns
-                      :row-order row-order
-                      :col-order col-order))
+  (let ((dg (datagrid--make-raw :columns columns
+                                :row-order row-order
+                                :col-order col-order)))
+    (datagrid--check-headings dg)
+    dg))
 
 (defun datagridp (x)
   "Return non-nil if X is a datagrid with equal-length columns."
@@ -313,10 +339,18 @@ numbers. Leave nil values in place."
                             (t (error "%S cannot be coerced into a number"
                                       item)))))))
 
-(defun datagrid--empty-p (v)
-  "Return non-nil if V should be treated as missing.
-Nil and empty strings are considered empty."
-  (or (null v) (and (stringp v) (string-empty-p v))))
+(defun datagrid--uniquify-heading (heading used suffix)
+  "Return HEADING modified so it does not collide with USED.
+On first collision, append SUFFIX. On further collisions,
+escalate with `_2', `_3', ... after SUFFIX."
+  (cond ((null heading) heading)
+        ((not (member heading used)) heading)
+        (t (let ((base (concat heading suffix)))
+             (if (not (member base used))
+                 base
+               (cl-loop for n from 2
+                        for c = (format "%s_%d" base n)
+                        unless (member c used) return c))))))
 
 (defun datagrid--build-index (vec)
   "Return hashtable mapping VEC values to first-occurrence index.
@@ -351,11 +385,19 @@ share this, so it lives here rather than in either file."
            (datagrid--resolve-col dg2 b)))
     (_ (error "Bad :on value: %S" on))))
 
+(defsubst datagrid--nil-beside-value-p (a b)
+  "Return non-nil if one of A and B is nil and the other a number or string."
+  (if (null a)
+      (or (numberp b) (stringp b))
+    (and (null b) (or (numberp a) (stringp a)))))
+
 (defun datagrid-unknown-type-sort (a b)
   "Predicate sort function when type is unknown.
 A and B must be the same type but the type may not be known ahead of
-time."
+time. Nil sorts after any number or string. Beside other values nil is
+the symbol `nil', so it sorts before t."
   (cond
+   ((datagrid--nil-beside-value-p a b) (null b))
    ((numberp a) (< a b))
    ((stringp a) (string< a b))
    ((symbolp a) (string< (symbol-name a) (symbol-name b)))
@@ -378,6 +420,12 @@ and the code an alist. Each slot may also be nil."
        (or (null (datagrid-column-code dg-c))
            (listp (datagrid-column-code dg-c)))))
 
+(defun datagrid--column-with-data (dg-c data)
+  "Return a copy of the datagrid-column DG-C whose data is DATA."
+  (let ((new (datagrid-column-copy dg-c)))
+    (setf (datagrid-column-data new) data)
+    new))
+
 (defun datagrid-column-set-length (dg-c n)
   "Truncate or expand the data in a datagrid column.
 Data may be truncated, extended with nils, or left the same. DG-C is the
@@ -390,26 +438,10 @@ unless DG-C satisfies `datagrid-column-p'."
          (len (length vec)))
     (if (= len n)
         dg-c
-      (let ((new (datagrid-column-copy dg-c)))
-        (setf (datagrid-column-data new)
-              (if (< n len)
-                  (seq-take vec n)
-                (seq-concatenate 'vector vec (make-vector (- n len) nil))))
-        new))))
-
-(defun datagrid--column-add-data (dg-c seq)
-  "Add one or more elements to a datagrid column's data.
-DG-C is the datagrid column. SEQ is a sequence. The result of this
-function is a datagrid-column.
-
-WARNING: the result is longer than the other columns of its
-datagrid, so the caller must keep the column lengths in sync.
-Signal an error unless DG-C satisfies `datagrid-column-p'."
-  (datagrid--check-column dg-c)
-  (let ((new (datagrid-column-copy dg-c)))
-    (setf (datagrid-column-data new)
-          (vconcat (datagrid-column-data dg-c) seq))
-    new))
+      (datagrid--column-with-data
+       dg-c (if (< n len)
+                (seq-take vec n)
+              (vconcat vec (make-vector (- n len) nil)))))))
 
 
 ;;;; Create datagrid-column methods for seq
@@ -440,10 +472,9 @@ useful side effects."
 START is the first element to select and END is the last. END is
 exclusive. If END is omitted, it defaults to the length of the
 data. Negative START or END counts from the end, as in `seq-subseq'."
-  (let ((new (datagrid-column-copy datagrid-column)))
-    (setf (datagrid-column-data new)
-          (seq-subseq (datagrid-column-data datagrid-column) start end))
-    new))
+  (datagrid--column-with-data
+   datagrid-column
+   (seq-subseq (datagrid-column-data datagrid-column) start end)))
 
 (cl-defmethod seq-into-sequence ((datagrid-column datagrid-column))
   "Return DATAGRID-COLUMN as a sequence."
@@ -498,8 +529,10 @@ columns."
   "Create a new datagrid with specified dimensions.
 COL-NUM is the number of columns. ROW-NUM is the number of rows in
 each column. HEADING-LIST is a list whose length must equal the
-number of columns. INIT is the value of each element in each :data
-slot vector in each datagrid-column struct."
+number of columns, or nil for no headings. INIT is the value of each
+element in each :data slot vector in each datagrid-column struct."
+  (unless (or (null heading-list) (= (length heading-list) col-num))
+    (error "Got %d headings for %d columns" (length heading-list) col-num))
   (datagrid-make
    :columns
    (vconcat (cl-loop for j below col-num
@@ -570,17 +603,11 @@ of the research data and the value is another. For example:
    (\"Agree\"             . 4)
    (\"Strongly agree\"    . 5))"
   (datagrid--check datagrid)
-  (let* ((targets (mapcar (lambda (c) (datagrid--resolve-col datagrid c))
-                          (if (listp cols) cols (list cols))))
-         (new-cols (copy-sequence (datagrid-columns datagrid))))
-    (dolist (idx targets)
-      (let* ((phys (datagrid--col-at datagrid idx))
-             (new-col (datagrid-column-copy (aref new-cols phys))))
-        (setf (datagrid-column-code new-col) code)
-        (setf (aref new-cols phys) new-col)))
-    (datagrid-make :columns new-cols
-                   :row-order (datagrid-row-order datagrid)
-                   :col-order (datagrid-col-order datagrid))))
+  (datagrid--update-columns
+   datagrid
+   (mapcar (lambda (c) (datagrid--resolve-col datagrid c))
+           (ensure-list cols))
+   (lambda (col _j) (setf (datagrid-column-code col) code))))
 
 (defun datagrid-column-coerce (datagrid converters)
   "Return a copy of DATAGRID with some columns converted value by value.
@@ -610,8 +637,6 @@ numbers:
           (error "Not a function: %S" fn))
         (dolist (c (ensure-list (car entry)))
           (let ((j (datagrid--resolve-col datagrid c)))
-            (unless (and (>= j 0) (< j ncols))
-              (error "Column index out of range: %S" c))
             (when (aref fns j)
               (error "Column listed more than once: %S" c))
             (aset fns j fn)))))
@@ -667,28 +692,29 @@ the sharing contract), so an in-place write is visible in every grid
 that shares the mutated vector. Only pass INPLACE when DATAGRID's
 target column is known not to be shared."
   (datagrid--check datagrid)
-  (let* ((j (datagrid--col-at datagrid
-                              (datagrid--resolve-col datagrid column-num)))
-         (phys-row (datagrid--row-at datagrid row-num)))
+  (let ((j (datagrid--resolve-col datagrid column-num))
+        (phys-row (datagrid--row-at datagrid row-num)))
     (if inplace
         (progn
-          (aset (datagrid-column-data (aref (datagrid-columns datagrid) j))
+          (aset (datagrid-column-data (aref (datagrid-columns datagrid)
+                                            (datagrid--col-at datagrid j)))
                 phys-row value)
           datagrid)
-      (let* ((new-cols (copy-sequence (datagrid-columns datagrid)))
-             (new-col (datagrid-column-copy (aref new-cols j)))
-             (new-data (copy-sequence (datagrid-column-data new-col))))
-        (aset new-data phys-row value)
-        (setf (datagrid-column-data new-col) new-data)
-        (setf (aref new-cols j) new-col)
-        (datagrid-make :columns new-cols
-                       :row-order (datagrid-row-order datagrid)
-                       :col-order (datagrid-col-order datagrid))))))
+      (datagrid--update-columns
+       datagrid (list j)
+       (lambda (col _j)
+         (let ((data (copy-sequence (datagrid-column-data col))))
+           (aset data phys-row value)
+           (setf (datagrid-column-data col) data)))))))
 
 (defun datagrid--resolve-col (datagrid spec)
   "Resolve a logical column index in DATAGRID from SPEC.
-SPEC is an integer index or a heading string."
-  (cond ((integerp spec) spec)
+SPEC is an integer index or a heading string. Signal an error if
+DATAGRID has no such column."
+  (cond ((integerp spec)
+         (unless (< -1 spec (datagrid--ncols datagrid))
+           (error "Column index out of range: %S" spec))
+         spec)
         ((stringp spec)
          (or (datagrid-col-index-by-heading datagrid spec)
              (error "No column with heading %S in datagrid" spec)))
@@ -719,12 +745,26 @@ J and that column's pulled data, and its result replaces the data slot."
         (cols (datagrid-columns datagrid)))
     (vconcat
      (cl-loop for j from 0 below n
-              for new = (datagrid-column-copy
-                         (aref cols (datagrid--col-at datagrid j)))
               for data = (datagrid-pull datagrid j)
-              do (setf (datagrid-column-data new)
-                       (if transform (funcall transform j data) data))
-              collect new))))
+              collect (datagrid--column-with-data
+                       (aref cols (datagrid--col-at datagrid j))
+                       (if transform (funcall transform j data) data))))))
+
+(defun datagrid--update-columns (datagrid indices fn)
+  "Return DATAGRID with the columns at logical INDICES changed by FN.
+INDICES is a list. For each index in order, call FN with a copy of the
+column and the index. FN sets slots of the copy, and its value is
+ignored. Other columns are shared with DATAGRID, and the row-order and
+col-order are kept."
+  (let ((cols (copy-sequence (datagrid-columns datagrid))))
+    (dolist (j indices)
+      (let* ((phys (datagrid--col-at datagrid j))
+             (new (datagrid-column-copy (aref cols phys))))
+        (funcall fn new j)
+        (aset cols phys new)))
+    (datagrid-make :columns cols
+                   :row-order (datagrid-row-order datagrid)
+                   :col-order (datagrid-col-order datagrid))))
 
 (defun datagrid-get-col-data (datagrid index)
   "Extract a column vector from DATAGRID at logical INDEX.
@@ -829,8 +869,8 @@ With no other output in play it prints to the echo area."
 
 (defun datagrid-col-index-by-heading (datagrid heading)
   "Return the logical column index in DATAGRID with HEADING.
-Headings are compared with `equal'. When several columns share
-HEADING, return the first. Return nil if the heading is not found."
+Headings are compared with `equal'. Return nil if the heading is not
+found."
   ;; Search the columns in place. Building the heading vector first
   ;; cost more than the search, and this runs for every heading lookup.
   (let ((cols (datagrid-columns datagrid)))

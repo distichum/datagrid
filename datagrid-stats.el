@@ -124,7 +124,7 @@ understand. Calc floating points must look like (float 25 -2).
 
 Use this to prepare a sequence of items.
 
-Example: (seq-keep #\\='datagrid-prep-for-calc your-seq)
+Example: (delq nil (mapcar #\\='datagrid-prep-for-calc your-seq))
 
 This function is obsolete since 1.1 and will be removed no earlier
 than 2027-05-19. `datagrid-calc-function-wrapper' accepts plain Lisp
@@ -151,8 +151,9 @@ Use `datagrid-unknown-type-to-number' to convert strings."
 When CONVERT is non-nil, strings are converted to numbers with
 `datagrid-unknown-type-to-number' first, and empty strings are
 dropped. Otherwise values pass through unchanged."
-  (seq-keep #'identity
-            (if convert (datagrid-unknown-type-to-number vec) vec)))
+  ;; `seq-keep' would need Emacs 29.
+  (delq nil (append (if convert (datagrid-unknown-type-to-number vec) vec)
+                    nil)))
 
 (defun datagrid-calc-function-wrapper (func-abbrev lst)
   "Call a Calc vector function for a list.
@@ -339,14 +340,11 @@ was an alist. Calls in that form signal an error.
          (key-cols
           (cl-loop for ki in key-indices
                    for pos from 0
-                   collect (let ((new (datagrid-column-copy
-                                       (aref (datagrid-columns datagrid)
-                                             (datagrid--col-at datagrid ki)))))
-                             (setf (datagrid-column-data new)
-                                   (vconcat
-                                    (cl-loop for (key . _rows) in groups
-                                             collect (nth pos key))))
-                             new)))
+                   collect (datagrid--column-with-data
+                            (aref (datagrid-columns datagrid)
+                                  (datagrid--col-at datagrid ki))
+                            (vconcat (cl-loop for (key . _rows) in groups
+                                              collect (nth pos key))))))
          (spec-cols
           (cl-loop for spec in specs
                    for idx in spec-indices
@@ -386,18 +384,17 @@ their original order."
       (let* ((i (aref out-indices j))
              (keyp (memq i key-indices))
              (src (datagrid-pull datagrid i))
-             (data (make-vector n-groups nil))
-             (new (datagrid-column-copy
-                   (aref (datagrid-columns datagrid)
-                         (datagrid--col-at datagrid i)))))
+             (data (make-vector n-groups nil)))
         (dotimes (g n-groups)
           (let ((rows (cdr (aref groups g))))
             (aset data g (if keyp
                              (aref src (car rows))
                            (funcall fn (cl-loop for r in rows
                                                 collect (aref src r)))))))
-        (setf (datagrid-column-data new) data)
-        (aset columns j new)))
+        (aset columns j (datagrid--column-with-data
+                         (aref (datagrid-columns datagrid)
+                               (datagrid--col-at datagrid i))
+                         data))))
     (datagrid-make :columns columns)))
 
 (defun datagrid-group-modify (datagrid fn &rest key-cols)
@@ -436,13 +433,11 @@ Return an empty datagrid when DATAGRID has no rows."
                            (equal (datagrid-get-headings r) proto-headings))
                 (error "Group results differ in column count or headings"))))
           (dotimes (j n-cols)
-            (let ((new (datagrid-column-copy
-                        (aref (datagrid-columns proto)
-                              (datagrid--col-at proto j)))))
-              (setf (datagrid-column-data new)
-                    (apply #'vconcat (cl-loop for r across results
-                                              collect (datagrid-pull r j))))
-              (aset columns j new)))
+            (aset columns j
+                  (datagrid--column-with-data
+                   (aref (datagrid-columns proto) (datagrid--col-at proto j))
+                   (apply #'vconcat (cl-loop for r across results
+                                             collect (datagrid-pull r j))))))
           (datagrid-make :columns columns))))))
 
 
@@ -452,7 +447,8 @@ Return an empty datagrid when DATAGRID has no rows."
 COL is a zero-based integer index or heading string. Return a
 two-column datagrid: the unique values from COL, plus a count column.
 If SORT is non-nil, rows are ordered by descending count. NAME is the
-heading of the count column (default \"n\"). If CODE is non-nil, decode
+heading of the count column (default \"n\"), which must differ from
+COL's heading. If CODE is non-nil, decode
 the source column's data before counting."
   (datagrid--check datagrid)
   (let* ((idx (datagrid--resolve-col datagrid col))

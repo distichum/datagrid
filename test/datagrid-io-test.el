@@ -533,6 +533,22 @@ Skip the test when neither csv-mode nor pcsv is installed."
     (should (string-match-p "Row 3 has 2 fields, but the first row has 1"
                             (error-message-string err)))))
 
+(ert-deftest datagrid-test-from-rows-renames-repeated-headings ()
+  (cl-loop for (in out) in '((("a" "a" "a") ["a" "a_2" "a_3"])
+                             ;; A rename never takes another column's heading.
+                             (("a" "a" "a_2") ["a" "a_3" "a_2"])
+                             (("" "a" "" nil) ["" "a" "" nil]))
+           do (should (equal (datagrid-get-headings
+                              (datagrid--from-rows (list in) t))
+                             out)))
+  ;; Numeric headings are strings by the time they are compared.
+  (should (equal (datagrid-to-alist
+                  (datagrid-from-org-table '((40 "40") (1 2)) t) t)
+                 '(("40" 1) ("40_2" 2))))
+  ;; Without headings, the first row is data.
+  (should (equal (datagrid-to-alist (datagrid--from-rows '(("a" "a")) nil))
+                 '(("a") ("a")))))
+
 (ert-deftest datagrid-test-from-org-table-empty ()
   (dolist (table '(nil (hline)))
     (dolist (headings '(nil t))
@@ -817,6 +833,22 @@ Skip the test when neither csv-mode nor pcsv is installed."
 
 
 ;;;; datagrid-to-vtable
+
+(ert-deftest datagrid-test-to-vtable-keeps-existing-buffer ()
+  (skip-unless (locate-library "vtable"))
+  (let (new)
+    (with-temp-buffer
+      (insert "my notes")
+      (save-window-excursion
+        (setq new (datagrid-to-vtable (datagrid-test-simple)
+                                      (buffer-name) t)))
+      (unwind-protect
+          (progn
+            (should-not (eq new (current-buffer)))
+            (should (equal (buffer-string) "my notes"))
+            (should (string-search "Alice" (with-current-buffer new
+                                             (buffer-string)))))
+        (kill-buffer new)))))
 
 (ert-deftest datagrid-test-to-vtable ()
   ;; Regression: `make-vtable' is not autoloaded, so this failed unless

@@ -205,7 +205,7 @@
   ;; Plain Lisp floats work, as do Calc numbers from prep-for-calc.
   (should (equal (datagrid-calc-function-wrapper "vmean" '(1.5 2.5)) 2))
   (should (equal (datagrid-calc-function-wrapper
-                  "vmean" (seq-keep #'datagrid-prep-for-calc '(1.5 "2.5" 3)))
+                  "vmean" (mapcar #'datagrid-prep-for-calc '(1.5 "2.5" 3)))
                  2.33333333333))
   (should (equal (datagrid-calc-function-wrapper "vsum" '((frac 1 3) (frac 2 3)))
                  1)))

@@ -46,6 +46,27 @@
   (should (datagrid-unknown-type-sort "apple" "banana"))
   (should-not (datagrid-unknown-type-sort "banana" "apple")))
 
+(ert-deftest datagrid-test-sort-nil ()
+  (cl-loop for (in up down) in '(([3 nil 1] [1 3 nil] [3 1 nil])
+                                 ([nil "b" "a"] ["a" "b" nil] ["b" "a" nil])
+                                 ;; Beside symbols, nil is a symbol.
+                                 ([t nil t] [nil t t] [t t nil]))
+           for dg = (datagrid-from-alist (list (append in nil)))
+           do (should (equal (datagrid-pull (datagrid-sort dg 0) 0) up))
+           do (should (equal (datagrid-pull
+                              (datagrid-sort dg '(:col 0 :reverse t)) 0)
+                             down)))
+  ;; A predicate of your own decides where nil goes.
+  (let ((dg (datagrid-from-alist '((3 nil 1))))
+        (lessp (lambda (a b) (< (or a 0) (or b 0)))))
+    (should (equal (datagrid-pull (datagrid-sort dg (list :col 0 :lessp lessp))
+                                  0)
+                   [nil 1 3])))
+  (should (equal (datagrid-to-alist
+                  (datagrid-count (datagrid-from-vectors ["a" 2 nil 1 nil])
+                                  "a"))
+                 '((1 2 nil) (1 1 2)))))
+
 
 ;;;; datagrid-column-p
 
@@ -91,14 +112,6 @@
   (should-error (datagrid-column-set-length nil 3))
   (should-error (datagrid-column-set-length [1 2] 3)))
 
-(ert-deftest datagrid-test-column-add-data-rejects-invalid ()
-  (should-error (datagrid--column-add-data
-                 (datagrid-column-make :heading 5 :data [1]) [2]))
-  (should-error (datagrid--column-add-data nil [2]))
-  (let ((out (datagrid--column-add-data
-              (datagrid-column-make :heading "h" :data [1]) [2 3])))
-    (should (equal (datagrid-column-data out) [1 2 3]))))
-
 (ert-deftest datagrid-test-add-column-still-validates ()
   (should-error (datagrid-add-column (datagrid-test-simple)
                                      (datagrid-column-make :heading 5 :data [1]))))
@@ -117,13 +130,6 @@
                  (datagrid-column-make :heading "x") 3)))
     (should (datagrid-column-p result))
     (should (equal (datagrid-column-data result) [nil nil nil]))))
-
-(ert-deftest datagrid-test-column-add-data-nil-data ()
-  ;; Regression: a column with no data returned nil instead of a column.
-  (let ((out (datagrid--column-add-data
-              (datagrid-column-make :heading "h") [1 2])))
-    (should (datagrid-column-p out))
-    (should (equal (datagrid-column-data out) [1 2]))))
 
 (ert-deftest datagrid-test-column-seq-subseq ()
   ;; Regression: omitting END signaled an error.
@@ -189,6 +195,11 @@
 
 
 ;;;; datagrid-make-empty
+
+(ert-deftest datagrid-test-make-empty-wrong-heading-count-errors ()
+  (should-error (datagrid-make-empty 3 1 0 '("x")))
+  (should-error (datagrid-make-empty 1 1 0 '("x" "y")))
+  (should (equal (datagrid-get-headings (datagrid-make-empty 2 1)) [nil nil])))
 
 (ert-deftest datagrid-test-make-dimensions ()
   (let ((dg (datagrid-make-empty 3 4)))
@@ -342,6 +353,20 @@
     (should (equal (datagrid-get-headings dg) [nil nil]))))
 
 
+;;;; datagrid--resolve-col
+
+(ert-deftest datagrid-test-column-index-out-of-range-errors ()
+  ;; One column is hidden, so index 1 is out of range too.
+  (let ((dg (datagrid-select (datagrid-from-vectors ["a" 1] ["b" 2]) "a")))
+    (dolist (i '(-1 1 9))
+      (dolist (fn (list #'datagrid-remove-column #'datagrid-select
+                        #'datagrid-pull))
+        (should (equal (error-message-string
+                        (should-error (funcall fn dg i)))
+                       (format "Column index out of range: %d" i)))))
+    (should (equal (datagrid-pull dg 0) [1]))))
+
+
 ;;;; datagrid-col-index-by-heading
 
 (ert-deftest datagrid-test-col-index-by-heading ()
@@ -357,9 +382,39 @@
     (should (= (datagrid-col-index-by-heading dg "score") 0))
     (should (null (datagrid-col-index-by-heading dg "group")))))
 
-(ert-deftest datagrid-test-col-index-by-heading-first-duplicate ()
-  (let ((dg (datagrid-from-vectors ["a" 1] ["b" 2] ["a" 3])))
-    (should (= (datagrid-col-index-by-heading dg "a") 0))))
+(ert-deftest datagrid-test-repeated-heading-errors ()
+  (let ((dg (datagrid-from-vectors ["a" 1] ["b" 2])))
+    (dolist (fn (list (lambda () (datagrid-from-vectors ["a" 1] ["a" 2]))
+                      (lambda () (datagrid-rename dg "b" "a"))
+                      (lambda () (datagrid-set-headings dg '("x" "x")))
+                      (lambda () (datagrid-add-column
+                                  dg (datagrid-column-make :heading "a"
+                                                           :data [3])))
+                      (lambda () (datagrid-select dg "a" "a"))
+                      (lambda () (datagrid-count dg "a" :name "a"))
+                      ;; 1 and "1" would both be headed "1".
+                      (lambda () (datagrid-pivot-wider
+                                  (datagrid-from-vectors
+                                   ["id" 1 1] ["k" 1 "1"] ["v" 5 6])
+                                  "k" "v"))))
+      (should (string-match-p "More than one column has the heading"
+                              (error-message-string
+                               (should-error (funcall fn))))))))
+
+(ert-deftest datagrid-test-repeated-heading-allowed ()
+  ;; Missing headings may repeat.
+  (should (equal (datagrid-get-headings
+                  (datagrid-from-alist '((nil 1) (nil 2) ("" 3) ("" 4)) t))
+                 [nil nil "" ""]))
+  (let ((dg (datagrid-from-vectors ["a" 1] ["b" 2])))
+    ;; Two headings can be swapped in one call.
+    (should (equal (datagrid-get-headings
+                    (datagrid-rename dg '((0 . "b") (1 . "a"))))
+                   ["b" "a"]))
+    ;; A heading is free again once its column is left out.
+    (should (equal (datagrid-to-alist
+                    (datagrid-rename (datagrid-select dg "b") "b" "a") t)
+                   '(("a" 2))))))
 
 
 ;;;; datagrid-col-data-by-header

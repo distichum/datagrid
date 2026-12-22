@@ -355,7 +355,7 @@ it, and results match the original on all tests.
            (string-to-number result)))))
 #+end_src
 
-** V2, formula object (benchmarks/datagrid-calc-proposed.el)
+** V2, formula object (now in datagrid-stats.el)
 #+begin_src emacs-lisp
 (defun datagrid--calc-number (x)
   (pcase x

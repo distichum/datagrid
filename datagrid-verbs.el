@@ -97,21 +97,16 @@ If NEW-HEADING is non-nil, COL-OR-RENAMES is a single column index or
 heading and that column's heading becomes NEW-HEADING. Otherwise
 COL-OR-RENAMES is an alist ((OLD-OR-IDX . NEW) ...)."
   (datagrid--check datagrid)
-  (let ((new-cols (copy-sequence (datagrid-columns datagrid))))
-    (cl-flet ((rename-at (logical heading)
-                (let* ((phys (datagrid--col-at datagrid logical))
-                       (new-col (datagrid-column-copy (aref new-cols phys))))
-                  (setf (datagrid-column-heading new-col) heading)
-                  (setf (aref new-cols phys) new-col))))
-      (if new-heading
-          (rename-at (datagrid--resolve-col datagrid col-or-renames)
-                     new-heading)
-        (dolist (pair col-or-renames)
-          (rename-at (datagrid--resolve-col datagrid (car pair))
-                     (cdr pair)))))
-    (datagrid-make :columns new-cols
-                   :row-order (datagrid-row-order datagrid)
-                   :col-order (datagrid-col-order datagrid))))
+  (let* ((renames (if new-heading
+                      (list (cons col-or-renames new-heading))
+                    col-or-renames))
+         (headings (mapcar #'cdr renames)))
+    (datagrid--update-columns
+     datagrid
+     (cl-loop for (col . _) in renames
+              collect (datagrid--resolve-col datagrid col))
+     (lambda (col _j)
+       (setf (datagrid-column-heading col) (pop headings))))))
 
 (defun datagrid-add-column (datagrid &rest datagrid-columns)
   "Add one or more datagrid-column structs to a datagrid.
@@ -152,11 +147,15 @@ sequences by default."
   "Add data to DATAGRID columns.
 SEQS is a sequence of sequences. Each sub-sequence is one logical
 column's data. The sequences of data to add must be in the same order
-as the logical `datagrid-columns' in DATAGRID. The length of SEQS must
-equal the number of logical columns. If the sequences added are not of
-equal length, then nil will be padded onto other columns to make the
-data equal."
-  (let ((max-len (seq-max (seq-map #'length seqs))))
+as the logical `datagrid-columns' in DATAGRID. If the sequences added
+are not of equal length, then nil will be padded onto other columns to
+make the data equal. Sequences past the last column are dropped, and
+one message says how many."
+  (let ((max-len (seq-max (seq-map #'length seqs)))
+        (extra (- (length seqs) (datagrid--ncols datagrid))))
+    (when (> extra 0)
+      (message "datagrid-add-data: dropped data for %d extra column%s"
+               extra (if (= extra 1) "" "s")))
     (datagrid-make
      :columns
      (datagrid--materialize-columns
@@ -174,7 +173,9 @@ then each sequence is one row's data. The default is nil. The sequences
 are extended to keep `datagrid-column-data' lengths equal.
 
 The sequences of data to add must be in the same order as the
-`datagrid-columns' in DATAGRID.
+`datagrid-columns' in DATAGRID. A column with no data is filled with
+nil. Data for more columns than DATAGRID has is dropped, and one
+message per call says how many columns were dropped.
 
 Note the orientation: this function takes column-oriented
 sequences by default, while `datagrid-add-row' takes rows."
@@ -190,7 +191,8 @@ of all headings, preserved in first-seen order. Columns absent from a
 given source contribute nil for that source's rows. Per-column metadata
 \(lom, code, etc.) is taken from the first source in which each heading
 appears. Nil arguments are skipped. Row and column orders of sources
-are respected (logical view, not physical)."
+are respected (logical view, not physical). Signal an error if a
+column has no heading, since it cannot be aligned."
   (let ((grids (cl-remove-if #'null datagrids)))
     (unless grids
       (error "No datagrids given"))
@@ -201,22 +203,21 @@ are respected (logical view, not physical)."
           (columns nil)
           (offset 0))
       (dolist (g grids)
-        (let* ((headings (datagrid-get-headings g))
-               (first (datagrid--build-index headings)))
+        (let ((headings (datagrid-get-headings g)))
           (dotimes (j (length headings))
-            ;; Skip empty headings and later repeats of a heading in G.
-            (when (eql j (gethash (aref headings j) first))
-              (let* ((h (aref headings j))
-                     (col (gethash h by-heading)))
-                ;; The first column seen with H is its template.
-                (unless col
-                  (setq col (datagrid-column-copy
-                             (aref (datagrid-columns g) (datagrid--col-at g j))))
-                  (setf (datagrid-column-data col) (make-vector total-rows nil))
-                  (puthash h col by-heading)
-                  (push col columns))
-                (cl-replace (datagrid-column-data col) (datagrid-pull g j)
-                            :start1 offset))))
+            (let* ((h (aref headings j))
+                   (col (gethash h by-heading)))
+              (when (datagrid--empty-p h)
+                (error "Column %d has no heading to align by" j))
+              ;; The first column seen with H is its template.
+              (unless col
+                (setq col (datagrid--column-with-data
+                           (aref (datagrid-columns g) (datagrid--col-at g j))
+                           (make-vector total-rows nil)))
+                (puthash h col by-heading)
+                (push col columns))
+              (cl-replace (datagrid-column-data col) (datagrid-pull g j)
+                          :start1 offset)))
           (setq offset (+ offset (datagrid--nrows g)))))
       (datagrid-make :columns (vconcat (nreverse columns))))))
 
@@ -224,19 +225,19 @@ are respected (logical view, not physical)."
   "Set all DATAGRID headings using HEADING-LIST.
 HEADING-LIST is a list of strings where each string is a heading name.
 The headings in the list must be in the same order as the
-`datagrid-columns' in the datagrid."
+`datagrid-columns' in the datagrid. A nil in the list leaves that
+column with no heading. Signal an error unless HEADING-LIST has one
+element per column. To change only some headings, use
+`datagrid-rename'."
   (datagrid--check datagrid)
-  (let* ((src (datagrid-columns datagrid))
-         (new-cols (copy-sequence src))
-         (ncols (datagrid--ncols datagrid)))
-    (cl-loop for x from 0 below ncols
-             for phys = (datagrid--col-at datagrid x)
-             for new-col = (datagrid-column-copy (aref new-cols phys))
-             do (setf (datagrid-column-heading new-col) (nth x heading-list))
-             do (setf (aref new-cols phys) new-col))
-    (datagrid-make :columns new-cols
-                   :row-order (datagrid-row-order datagrid)
-                   :col-order (datagrid-col-order datagrid))))
+  (unless (= (length heading-list) (datagrid--ncols datagrid))
+    (error "Got %d headings for %d columns"
+           (length heading-list) (datagrid--ncols datagrid)))
+  (datagrid--update-columns
+   datagrid
+   (number-sequence 0 (1- (datagrid--ncols datagrid)))
+   (lambda (col j)
+     (setf (datagrid-column-heading col) (nth j heading-list)))))
 
 (defun datagrid-select (datagrid &rest cols)
   "Return a new datagrid projecting only COLS in the order given.
@@ -314,7 +315,8 @@ SPEC is a column reference (integer index or heading string) or a
 plist (:col REF :key FN :lessp PRED :reverse BOOL). KEY transforms
 each value before comparison. PRED is the less-than predicate
 \(default `datagrid-unknown-type-sort'). A non-nil REVERSE inverts
-the order while preserving the stable handling of ties.
+the order while preserving the stable handling of ties. The default
+PRED keeps nil after numbers and strings even then.
 
 Column data is shared with DATAGRID, and the result records a
 row-order permutation that composes with any existing row-order on
@@ -324,7 +326,11 @@ DATAGRID."
          (keyfn (plist-get spec :key))
          (lessp (or (plist-get spec :lessp) #'datagrid-unknown-type-sort))
          (pred (if (plist-get spec :reverse)
-                   (lambda (a b) (funcall lessp b a))
+                   (lambda (a b)
+                     (if (and (eq lessp #'datagrid-unknown-type-sort)
+                              (datagrid--nil-beside-value-p a b))
+                         (null b)
+                       (funcall lessp b a)))
                  lessp))
          (vals (datagrid-pull datagrid col))
          (n (length vals))
@@ -355,7 +361,8 @@ REF names the column. KEY, when given, is a one-argument function
 applied to each cell before comparison (e.g. `length' or `abs').
 PRED is the less-than predicate, defaulting to
 `datagrid-unknown-type-sort'. A non-nil REVERSE sorts that key in
-descending order.
+descending order. With the default PRED, nil comes after all numbers
+and strings in either direction.
 
 The sort is stable, so keys compose by folding stable single-column
 sorts from the last key to the first. Column data is shared with
@@ -416,14 +423,14 @@ from different sources."
         (let* ((fill-idx (datagrid--resolve-col dg1 (car pair)))
                (source-idx (datagrid--resolve-col dg2 (cdr pair)))
                (lookup (build-lookup keys2 (datagrid-pull dg2 source-idx)))
-               (new-col (datagrid-column-copy (aref result-cols fill-idx)))
-               (new-data (copy-sequence (datagrid-column-data new-col))))
+               (fill-col (aref result-cols fill-idx))
+               (new-data (copy-sequence (datagrid-column-data fill-col))))
           (cl-loop for i from 0 below (length new-data)
                    when (datagrid--empty-p (aref new-data i))
                    do (when-let* ((found (gethash (aref keys1 i) lookup)))
                         (setf (aref new-data i) found)))
-          (setf (datagrid-column-data new-col) new-data)
-          (setf (aref result-cols fill-idx) new-col)))
+          ;; Materialized columns are copies, so DG1 is not changed.
+          (setf (datagrid-column-data fill-col) new-data)))
       (datagrid-make :columns result-cols))))
 
 (defun datagrid-coalesce (datagrid &rest col-groups)
@@ -457,17 +464,14 @@ replaces `phone' with the first non-empty of
                                                     datagrid c))))
          (drops (apply #'append (mapcar #'cdr groups))))
     (dolist (group groups)
-      (let* ((target (car group))
-             (vecs (cl-loop for i in group
-                            collect (datagrid-column-data (aref mat i))))
-             (out (make-vector n-rows nil))
-             (new-col (datagrid-column-copy (aref mat target))))
+      (let ((vecs (cl-loop for i in group
+                           collect (datagrid-column-data (aref mat i))))
+            (out (make-vector n-rows nil)))
         (dotimes (r n-rows)
           (aset out r (seq-some (lambda (v) (let ((x (aref v r)))
                                               (unless (datagrid--empty-p x) x)))
                                 vecs)))
-        (setf (datagrid-column-data new-col) out)
-        (setf (aref mat target) new-col)))
+        (setf (datagrid-column-data (aref mat (car group))) out)))
     (datagrid-make
      :columns
      (vconcat (cl-loop for col across mat
@@ -539,13 +543,10 @@ Example:
     (let* ((id-columns
             (cl-loop for j in id-idxs
                      for i from 0
-                     collect (let ((col (datagrid-column-copy
-                                         (aref cols (datagrid--col-at
-                                                     datagrid j)))))
-                               (setf (datagrid-column-data col)
-                                     (vconcat (cl-loop for k in row-keys
-                                                       collect (nth i k))))
-                               col)))
+                     collect (datagrid--column-with-data
+                              (aref cols (datagrid--col-at datagrid j))
+                              (vconcat (cl-loop for k in row-keys
+                                                collect (nth i k))))))
            (template (aref cols (datagrid--col-at datagrid value-idx)))
            (value-columns
             (cl-loop
@@ -640,17 +641,15 @@ Example:
     (let* ((id-columns
             (cl-loop for j in id-idxs
                      collect
-                     (let ((col (datagrid-column-copy
-                                 (aref src (datagrid--col-at datagrid j))))
+                     (let ((col (aref src (datagrid--col-at datagrid j)))
                            (vec (datagrid-pull datagrid j)))
                        (when (member (datagrid-column-heading col)
                                      (list headings-to values-to))
                          (error "Column %S is already in the datagrid"
                                 (datagrid-column-heading col)))
-                       (setf (datagrid-column-data col)
-                             (vconcat (cl-loop for p in pairs
-                                               collect (aref vec (car p)))))
-                       col)))
+                       (datagrid--column-with-data
+                        col (vconcat (cl-loop for p in pairs
+                                              collect (aref vec (car p))))))))
            (heading-column
             (datagrid-column-make
              :heading headings-to
@@ -728,13 +727,11 @@ This function is obsolete. Use `datagrid-filter-by-mask' or
 order."
   (declare (obsolete "use `datagrid-filter-by-mask' or `datagrid-filter'."
                      "1.1"))
-  (let ((vec (datagrid-column-data column-struct))
-        (new (datagrid-column-copy column-struct)))
-    (setf (datagrid-column-data new)
-          (vconcat (cl-loop for m across mask
-                            for v across vec
-                            when m collect v)))
-    new))
+  (datagrid--column-with-data
+   column-struct
+   (vconcat (cl-loop for m across mask
+                     for v across (datagrid-column-data column-struct)
+                     when m collect v))))
 
 (defun datagrid-filter-by-mask (datagrid mask)
   "Use a boolean MASK to filter a DATAGRID.

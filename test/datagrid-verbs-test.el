@@ -4,6 +4,7 @@
 
 ;;; Code:
 (require 'ert)
+(require 'ert-x)
 (add-to-list 'load-path
              (file-name-directory (or load-file-name buffer-file-name)))
 (require 'datagrid-test-helpers)
@@ -83,6 +84,27 @@
     (should (equal (datagrid-column-data (datagrid-test-col result 1)) [3 4 6 8]))))
 
 
+;;;; datagrid-add-data
+
+(ert-deftest datagrid-test-add-data-extra-columns-one-message ()
+  (let ((dg (datagrid-from-vectors ["a" 1] ["b" 2])))
+    ;; Three rows that are each too long still give one message.
+    (cl-loop for (seqs horizontal) in '((((3 4 5) (6 7 8) (9 9 9)) nil)
+                                        (((3 6 9) (4 7 9) (5 8 9)) t))
+             do (ert-with-message-capture messages
+                  (should (equal (datagrid-to-alist
+                                  (datagrid-add-data dg seqs horizontal))
+                                 '((1 3 4 5) (2 6 7 8))))
+                  (should (equal messages
+                                 (concat "datagrid-add-data: dropped data"
+                                         " for 1 extra column\n")))))
+    ;; Nothing is dropped, so nothing is said.
+    (ert-with-message-capture messages
+      (datagrid-add-data dg '((3) (4)))
+      (datagrid-add-data dg '((3)))
+      (should (equal messages "")))))
+
+
 ;;;; datagrid-bind-rows
 
 (ert-deftest datagrid-test-bind-rows-basic ()
@@ -145,6 +167,11 @@
   (let ((dg (datagrid-from-vectors ["a" 1])))
     (should-error (datagrid-bind-rows dg "not a datagrid"))))
 
+(ert-deftest datagrid-test-bind-rows-errors-on-missing-heading ()
+  (let ((dg (datagrid-from-vectors ["id" 1] ["" 2])))
+    (should-error (datagrid-bind-rows dg dg)))
+  (should-error (datagrid-bind-rows (datagrid-from-alist '((1 2) (3 4))))))
+
 (ert-deftest datagrid-test-bind-rows-respects-row-order ()
   (let* ((dg1 (datagrid-from-vectors ["a" 10 20 30]))
          (sorted (datagrid-sort dg1 "a"))
@@ -167,6 +194,16 @@
 
 
 ;;;; datagrid-set-headings
+
+(ert-deftest datagrid-test-set-headings-wrong-count-errors ()
+  (let ((dg (datagrid-from-vectors ["a" 1] ["b" 2] ["c" 3])))
+    (dolist (headings '(nil ("x") ("x" "y" "z" "w")))
+      (should-error (datagrid-set-headings dg headings)))
+    ;; The count is of logical columns, and nil clears one heading.
+    (should (equal (datagrid-get-headings
+                    (datagrid-set-headings (datagrid-select dg "c" "a")
+                                           '("x" nil)))
+                   ["x" nil]))))
 
 (ert-deftest datagrid-test-set-headings-all ()
   (let* ((dg (datagrid-make-empty 3 2 nil '("a" "b" "c")))

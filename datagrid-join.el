@@ -59,30 +59,13 @@
 
 ;;;; Internal helpers
 
-(defalias 'datagrid--join-empty-p 'datagrid--empty-p)
-
-(defalias 'datagrid--join-build-index 'datagrid--build-index)
-
 (defun datagrid--join-row-map (keys1 lookup)
   "Return a vector mapping each key in KEYS1 to its row index in LOOKUP.
 Empty keys and keys not found in LOOKUP map to nil."
   (cl-map 'vector
           (lambda (k)
-            (and (not (datagrid--join-empty-p k)) (gethash k lookup)))
+            (and (not (datagrid--empty-p k)) (gethash k lookup)))
           keys1))
-
-(defun datagrid--join-uniquify (heading used suffix)
-  "Return HEADING modified so it does not collide with USED.
-On first collision, append SUFFIX. On further collisions,
-escalate with `_2', `_3', ... after SUFFIX."
-  (cond ((null heading) heading)
-        ((not (member heading used)) heading)
-        (t (let ((base (concat heading suffix)))
-             (if (not (member base used))
-                 base
-               (cl-loop for n from 2
-                        for c = (format "%s_%d" base n)
-                        unless (member c used) return c))))))
 
 (defun datagrid--join-default-cols (dg2 on2)
   "Return the logical column indices of DG2 except the key column ON2."
@@ -101,7 +84,7 @@ defaulted, COLS as logical DG2 indices, ROW-MAP from
     (list (or suffix "_2")
           (cl-loop for c in (or cols (datagrid--join-default-cols dg2 on2))
                    collect (datagrid--resolve-col dg2 c))
-          (datagrid--join-row-map keys1 (datagrid--join-build-index keys2))
+          (datagrid--join-row-map keys1 (datagrid--build-index keys2))
           on1 keys1 keys2)))
 
 (defun datagrid--join-project (dg-base dg2 cols row-map suffix)
@@ -118,7 +101,7 @@ heading, lom, and code, and headings are uniquified using SUFFIX."
     (dolist (idx cols result)
       (let* ((src (aref (datagrid-columns dg2) (datagrid--col-at dg2 idx)))
              (data (datagrid-pull dg2 idx))
-             (heading (datagrid--join-uniquify
+             (heading (datagrid--uniquify-heading
                        (datagrid-column-heading src) used suffix)))
         (when heading (push heading used))
         (setq result
@@ -139,9 +122,9 @@ ON is the :on argument. KEEP-MATCHED non-nil keeps matched rows
   (let* ((on (datagrid--resolve-on on dg1 dg2))
          (on1 (car on))
          (on2 (cdr on))
-         (lookup (datagrid--join-build-index (datagrid-pull dg2 on2)))
+         (lookup (datagrid--build-index (datagrid-pull dg2 on2)))
          (mask (cl-loop for k across (datagrid-pull dg1 on1)
-                        for m = (and (not (datagrid--join-empty-p k))
+                        for m = (and (not (datagrid--empty-p k))
                                      (gethash k lookup))
                         collect (if keep-matched m (not m)))))
     (datagrid-filter-by-mask dg1 mask)))
@@ -209,10 +192,10 @@ defaulting to every DG2 column except the join key. SUFFIX
 disambiguates colliding headings and defaults to \"_2\"."
   (pcase-let* ((`(,suffix ,cols ,row-map ,on1 ,keys1 ,keys2)
                 (datagrid--join-setup dg1 dg2 on cols suffix))
-               (lookup1 (datagrid--join-build-index keys1))
+               (lookup1 (datagrid--build-index keys1))
                (left (datagrid--join-project dg1 dg2 cols row-map suffix))
                (extras (cl-loop for k across keys2 for i from 0
-                                unless (or (datagrid--join-empty-p k)
+                                unless (or (datagrid--empty-p k)
                                            (gethash k lookup1))
                                 collect i))
                (n-extra (length extras)))
@@ -235,11 +218,9 @@ disambiguates colliding headings and defaults to \"_2\"."
                     (let* ((proj-idx (- j n-dg1))
                            (src-idx (nth proj-idx cols))
                            (src-data (datagrid-pull dg2 src-idx)))
-                      (cl-loop for i in extras collect (aref src-data i))))))
-                 (new-col (datagrid-column-copy proto)))
-            (setf (datagrid-column-data new-col)
-                  (vconcat orig-data extension))
-            (aset result j new-col)))
+                      (cl-loop for i in extras collect (aref src-data i)))))))
+            (aset result j (datagrid--column-with-data
+                            proto (vconcat orig-data extension)))))
         (datagrid-make :columns result)))))
 
 (cl-defun datagrid-anti-join (dg1 dg2 &key on)

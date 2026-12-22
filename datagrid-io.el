@@ -54,11 +54,26 @@
   "Byte order marks, as unibyte strings, with the coding each one names.")
 
 ;;;; Import
+(defun datagrid--unique-headings (headings)
+  "Return the list HEADINGS with each repeated heading renamed.
+The first column with a heading keeps it. A repeat gets the first of
+_2, _3, and so on that gives a heading not already in HEADINGS.
+Missing headings (per `datagrid--empty-p') are left as they are."
+  (let ((used headings)
+        (seen nil))
+    (cl-loop for h in headings
+             collect (cond ((datagrid--empty-p h) h)
+                           ((member h seen)
+                            (car (push (datagrid--uniquify-heading h used "")
+                                       used)))
+                           (t (car (push h seen)))))))
+
 (defun datagrid--from-rows (rows headings)
   "Return a datagrid from ROWS, a list with one list per row.
 HEADINGS is as in `datagrid-from-csv-file'. The first row sets the
 number of fields. A row with fewer fields is padded with nil. Signal
-an error for a row with more fields, naming the row."
+an error for a row with more fields, naming the row. Repeated headings
+are renamed with `datagrid--unique-headings'."
   (let ((width (length (car rows)))
         (n 0))
     (dolist (row rows)
@@ -66,6 +81,8 @@ an error for a row with more fields, naming the row."
       (when (> (length row) width)
         (error "Row %d has %d fields, but the first row has %d"
                n (length row) width)))
+    (when (and headings rows)
+      (setq rows (cons (datagrid--unique-headings (car rows)) (cdr rows))))
     (datagrid-from-alist (datagrid-safe-transpose rows) headings)))
 
 (defun datagrid-from-csv-buffer (buffer-or-name &optional headings)
@@ -152,7 +169,9 @@ parser is configured to use."
                                          _extend-uneven)
   "Return a datagrid from a CSV file at FILE-PATH.
 If HEADINGS is nil, then there is not a headings row. If t, then
-there is. The default is nil.
+there is. The default is nil. A repeated heading is renamed, so a
+second \"a\" becomes \"a_2\". The other functions that read a headings
+row do the same.
 
 PARSER selects the CSV backend:
   nil or `csv-mode' (default) - use `csv-mode' line-by-line.
@@ -211,25 +230,32 @@ Return nil if the archive has no PART."
       (when (eq 0 (call-process "unzip" nil '(t nil) nil "-p" file-path part))
         (libxml-parse-xml-region (point-min) (point-max))))))
 
+(defun datagrid--find-sheet (sheets sheet)
+  "Return the element of SHEETS that SHEET names.
+SHEETS is a list of XML nodes with a name attribute. SHEET is a name,
+a zero-based position, or nil for the first. Signal an error if there
+is no such sheet."
+  (or (if (stringp sheet)
+          (cl-find sheet sheets :test #'equal
+                   :key (lambda (s) (dom-attr s 'name)))
+        (and (natnump (or sheet 0)) (nth (or sheet 0) sheets)))
+      (error "No sheet %S. Sheets are %S" sheet
+             (mapcar (lambda (s) (dom-attr s 'name)) sheets))))
+
 (defun datagrid--xlsx-sheet-path (file-path workbook sheet)
   "Return the archive path of SHEET in the xlsx file at FILE-PATH.
 WORKBOOK is the parsed xl/workbook.xml. SHEET is as in
 `datagrid-from-xlsx-file'."
-  (let* ((sheets (dom-by-tag workbook 'sheet))
-         (entry (if (stringp sheet)
-                    (cl-find sheet sheets :test #'equal
-                             :key (lambda (s) (dom-attr s 'name)))
-                  (and (natnump (or sheet 0)) (nth (or sheet 0) sheets))))
+  (let* ((entry (datagrid--find-sheet (dom-by-tag workbook 'sheet) sheet))
          (rels (datagrid--zip-part file-path "xl/_rels/workbook.xml.rels"))
-         (target (and entry
-                      (dom-attr (cl-find (dom-attr entry 'id)
-                                         (dom-by-tag rels 'Relationship)
-                                         :test #'equal
-                                         :key (lambda (r) (dom-attr r 'Id)))
-                                'Target))))
+         (target (dom-attr (cl-find (dom-attr entry 'id)
+                                    (dom-by-tag rels 'Relationship)
+                                    :test #'equal
+                                    :key (lambda (r) (dom-attr r 'Id)))
+                           'Target)))
     (unless target
-      (error "No sheet %S. Sheets are %S" sheet
-             (mapcar (lambda (s) (dom-attr s 'name)) sheets)))
+      (error "The workbook does not say where sheet %S is"
+             (dom-attr entry 'name)))
     (if (string-prefix-p "/" target)
         (substring target 1)
       (concat "xl/" target))))
@@ -451,15 +477,9 @@ and needs Emacs built with libxml2."
                                        'spreadsheet))
                       (error "%s is not an ods spreadsheet" file-path))
                   'table))
-         (table (if (stringp sheet)
-                    (cl-find sheet tables :test #'equal
-                             :key (lambda (s) (dom-attr s 'name)))
-                  (and (natnump (or sheet 0)) (nth (or sheet 0) tables))))
+         (table (datagrid--find-sheet tables sheet))
          (r 0)
          cells)
-    (unless table
-      (error "No sheet %S. Sheets are %S" sheet
-             (mapcar (lambda (s) (dom-attr s 'name)) tables)))
     ;; A run of identical rows or cells is written once with a count.
     ;; Empty runs, such as the million rows that often end a sheet,
     ;; only move the position.
@@ -647,23 +667,21 @@ buffer. This is lossy: the LOM and CODE slots are not preserved."
   #'datagrid-to-csv-buffer "1.1")
 
 (defun datagrid-to-vtable (datagrid buffer-name &optional headings)
-  "Create a vtable from a DATAGRID.
-If HEADINGS is non-nil, create a vtable with a headings row.
-BUFFER-NAME is the name of buffer where Emacs will create the
-vtable. This requires the vtable library from Emacs 29.1 or later."
+  "Display DATAGRID as a vtable in a new buffer named BUFFER-NAME.
+A fresh buffer is generated (the name is uniquified if needed). If
+HEADINGS is non-nil, create a vtable with a headings row. Return the
+new buffer. This requires the vtable library from Emacs 29.1 or later."
   (unless (require 'vtable nil t)
     (user-error "Creating a vtable requires Emacs 29.1 or later"))
   (let ((hdngs (and headings
                     (append (datagrid-get-headings datagrid) nil)))
         (data (datagrid-safe-transpose (datagrid-to-alist datagrid))))
-    (get-buffer-create buffer-name)
-    (with-current-buffer buffer-name
-      (erase-buffer)
-      (make-vtable
-       :columns hdngs
-       :objects data)
-      (goto-char (point-min))
-      (pop-to-buffer buffer-name))))
+    (pop-to-buffer (generate-new-buffer buffer-name))
+    (make-vtable
+     :columns hdngs
+     :objects data)
+    (goto-char (point-min))
+    (current-buffer)))
 
 (defun datagrid--org-cell (value digits)
   "Return VALUE prepared for an Org table cell.
@@ -708,8 +726,6 @@ not in DATAGRID."
               (error "Bad :format entry: %S" entry))
             (dolist (c (ensure-list cols))
               (let ((j (datagrid--resolve-col datagrid c)))
-                (unless (and (>= j 0) (< j ncols))
-                  (error "Column index out of range: %S" c))
                 (when (aref fmts j)
                   (error "Column listed more than once: %S" c))
                 (aset fmts j f)))))
@@ -740,10 +756,7 @@ Signal an error for a malformed FOOTER."
                         collect (datagrid-pull datagrid j)))
          (cols (if (plist-member spec :cols)
                    (cl-loop for c in (plist-get spec :cols)
-                            for j = (datagrid--resolve-col datagrid c)
-                            do (unless (and (>= j 0) (< j ncols))
-                                 (error "Column index out of range: %S" c))
-                            collect j)
+                            collect (datagrid--resolve-col datagrid c))
                  (cl-loop for v in vecs
                           for j from 0
                           when (and (cl-some #'numberp v)
