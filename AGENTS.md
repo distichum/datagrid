@@ -15,6 +15,7 @@ messages, and replies.
   similar joining punctuation. Use a comma, or end the sentence with a
   period and start a new one.
 - Never use em dashes.
+- Do not use sentence fragments in the prose of READMEs and Org files.
 - In code documentation written as incomplete sentences (labels, list
   items, table cells), colons are fine.
 
